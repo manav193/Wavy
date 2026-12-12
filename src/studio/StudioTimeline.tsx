@@ -14,6 +14,7 @@ import {
   type StudioProject,
   type StudioTrackKind,
 } from "./model";
+import { computeKaraokeState, type KaraokePresetId } from "../lyrics/karaoke-registry";
 
 interface StudioTimelineProps {
   currentTime: number;
@@ -23,6 +24,7 @@ interface StudioTimelineProps {
   trackUrl: string;
   lyricLines: LyricLine[];
   onMoveLyric: (id: string, startMs: number) => void;
+  onImportLyrics?: (lines: LyricLine[]) => void;
   analyser: AnalyserNode | null;
   playing: boolean;
   visualizerMode: VisualizerMode;
@@ -67,7 +69,19 @@ function makeId(): string {
     : `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export default function StudioTimeline({ currentTime, duration, seek, trackName, trackUrl, lyricLines, onMoveLyric, analyser, playing, visualizerMode }: StudioTimelineProps) {
+export default function StudioTimeline({
+  currentTime,
+  duration,
+  seek,
+  trackName: _trackName,
+  trackUrl,
+  lyricLines,
+  onMoveLyric,
+  onImportLyrics,
+  analyser,
+  playing,
+  visualizerMode,
+}: StudioTimelineProps) {
   const [project, setProject] = useState<StudioProject>(readSavedProject);
   const [selectedClipId, setSelectedClipId] = useState<string | null>("overlay-title");
   const [notice, setNotice] = useState("");
@@ -114,6 +128,11 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
     }
     return active;
   }, [lyricLines, currentTime]);
+
+  const previewKaraokeState = useMemo(() => {
+    return computeKaraokeState(activeLyric, currentTime * 1000, project.karaokePreset ?? "pop");
+  }, [activeLyric, currentTime, project.karaokePreset]);
+
   const visualizerIsActive = project.showVisualizer && project.clips.some((clip) => clip.track === "visualizer" && clip.enabled && currentTime >= clip.startSec && currentTime <= clip.startSec + clip.durationSec);
   const activeOverlay = project.clips.find((clip) =>
     clip.track === "overlay" && clip.enabled && currentTime >= clip.startSec && currentTime <= clip.startSec + clip.durationSec && clip.text?.trim(),
@@ -139,7 +158,7 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
     setIsDragging(true);
   };
 
-  const moveDrag = (event: React.PointerEvent<HTMLButtonElement>, track: StudioTrackKind) => {
+  const moveDrag = (event: ReactPointerEvent<HTMLElement>, track: StudioTrackKind) => {
     const drag = dragRef.current;
     const lane = laneRefs.current[track];
     if (!drag || !lane) return;
@@ -148,29 +167,51 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
     const deltaSeconds = (event.clientX - drag.startX) / width * safeDuration;
     const nextStart = drag.mode === "move" ? drag.initialStart + deltaSeconds : drag.initialStart;
     const nextDuration = drag.mode === "resize" ? drag.initialDuration + deltaSeconds : drag.initialDuration;
-    updateClip(drag.clipId, { startSec: nextStart, durationSec: nextDuration });
+    updateClip(drag.clipId, {
+      startSec: Math.max(0, Math.min(safeDuration - 0.25, nextStart)),
+      durationSec: Math.max(0.25, Math.min(safeDuration - drag.initialStart, nextDuration)),
+    });
   };
 
-  const endDrag = () => {
+  const endDrag = (event: ReactPointerEvent<HTMLElement>) => {
     if (!dragRef.current) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
     dragRef.current = null;
     setIsDragging(false);
   };
 
   const addOverlay = () => {
+    const id = makeId();
     const clip: StudioClip = {
-      id: makeId(), track: "overlay", name: "Text overlay",
-      startSec: Math.min(currentTime, Math.max(0, safeDuration - 1)), durationSec: Math.min(5, safeDuration),
-      enabled: true, text: "YOUR TEXT",
+      id,
+      track: "overlay",
+      name: `Overlay ${trackClips("overlay").length + 1}`,
+      startSec: snapSeconds(currentTime, project.snapEnabled),
+      durationSec: 4,
+      enabled: true,
+      text: "NEW OVERLAY",
     };
-    setProject((current) => ({ ...current, clips: [...current.clips, clip] }));
-    setSelectedClipId(clip.id);
-    setNotice("Added a text overlay. Select it to edit the copy and timing.");
+    setProject((current) => ({ ...current, clips: [...current.clips, normalizeClip(clip, safeDuration, current.snapEnabled)] }));
+    setSelectedClipId(id);
+    setNotice("Added text overlay clip.");
+    setWarning("");
+  };
+
+  const removeClip = (id: string) => {
+    setProject((current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== id) }));
+    if (selectedClipId === id) setSelectedClipId(null);
+    setNotice("Removed timeline clip.");
     setWarning("");
   };
 
   const exportProject = () => {
-    const blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
+    const toExport: StudioProject = {
+      ...project,
+      lyrics: lyricLines,
+    };
+    const blob = new Blob([JSON.stringify(toExport, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -192,6 +233,9 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
       const imported = { ...parsed, clips: parsed.clips.map((clip) => normalizeClip(clip, safeDuration, parsed.snapEnabled)) };
       setProject(imported);
       setSelectedClipId(imported.clips.find((clip) => clip.track === "overlay")?.id ?? null);
+      if (parsed.lyrics && parsed.lyrics.length > 0 && onImportLyrics) {
+        onImportLyrics(parsed.lyrics);
+      }
       setNotice("Project settings and timeline imported. Re-import the source media separately; media bytes are not embedded in the project file.");
       setWarning("");
     } catch (error) {
@@ -239,7 +283,19 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
           <div className={previewClass} style={{ aspectRatio: project.aspectRatio.replace(":", " / ") }}>
             <div className="studio-preview-grid" />
             {visualizerIsActive && <div className="studio-preview-visualizer" aria-label="Audio-reactive preview visualizer"><AudioCanvas analyser={analyser} mode={visualizerMode} playing={playing} compact /></div>}
-            {project.showLyrics && <div className="studio-preview-lyrics">{activeLyric?.text ?? "Your lyrics appear here"}</div>}
+            {project.showLyrics && (
+              <div className={`studio-preview-lyrics preset-${project.karaokePreset ?? "pop"}`}>
+                {previewKaraokeState.words.length > 0 ? (
+                  previewKaraokeState.words.map((w, index) => (
+                    <span key={w.id || index} className={w.className} style={w.style}>
+                      {w.text}{index < previewKaraokeState.words.length - 1 ? " " : ""}
+                    </span>
+                  ))
+                ) : (
+                  activeLyric?.text ?? "Your lyrics appear here"
+                )}
+              </div>
+            )}
             {activeOverlay?.text && <div className="studio-preview-overlay">{activeOverlay.text}</div>}
             <span className="studio-preview-time">{timeLabel(currentTime)}</span>
           </div>
@@ -257,6 +313,7 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
             <label className="studio-field"><span>Resolution preset</span><select value={project.resolution} onChange={(event) => updateProject({ resolution: Number(event.target.value) as StudioProject["resolution"] })}><option value={720}>720p</option><option value={1080}>1080p</option></select></label>
             <label className="studio-field"><span>Frame rate</span><select value={project.frameRate} onChange={(event) => updateProject({ frameRate: Number(event.target.value) as StudioProject["frameRate"] })}><option value={24}>24 FPS</option><option value={30}>30 FPS</option><option value={60}>60 FPS</option></select></label>
             <label className="studio-field"><span>Background</span><select value={project.background} onChange={(event) => updateProject({ background: event.target.value as StudioProject["background"] })}><option value="midnight">Midnight reactor</option><option value="aurora">Aurora green</option><option value="sunset">Sunset glow</option><option value="paper">Warm paper</option></select></label>
+            <label className="studio-field"><span>Karaoke animation</span><select value={project.karaokePreset ?? "pop"} onChange={(event) => updateProject({ karaokePreset: event.target.value as KaraokePresetId })}><option value="pop">Word Pop + Highlight</option><option value="bounce">Bounce</option><option value="fill">Progressive Color Fill</option><option value="fade">Blur/Fade Reveal</option><option value="slide">Slide/Stagger Reveal</option></select></label>
             <label className="studio-toggle"><input type="checkbox" checked={project.showVisualizer} onChange={(event) => updateProject({ showVisualizer: event.target.checked })} /> Show visualizer layer</label>
             <label className="studio-toggle"><input type="checkbox" checked={project.showLyrics} onChange={(event) => updateProject({ showLyrics: event.target.checked })} /> Show lyric layer</label>
             <label className="studio-toggle"><input type="checkbox" checked={project.snapEnabled} onChange={(event) => updateProject({ snapEnabled: event.target.checked })} /> Snap edits to 250 ms</label>
@@ -276,58 +333,90 @@ export default function StudioTimeline({ currentTime, duration, seek, trackName,
         </div>
       </div>
 
-      <div className="studio-timeline-scroll" aria-label="Editable studio timeline">
-        <div className="studio-ruler" style={{ width: timelineLaneWidth, marginLeft: 104 }}>
-          {Array.from({ length: Math.max(2, Math.ceil(safeDuration / 5) + 1) }, (_, index) => index * 5).filter((time) => time <= safeDuration).map((time) => <button key={time} style={{ left: `${time / safeDuration * 100}%` }} onClick={() => seek(Math.min(time, duration || time))}>{timeLabel(time)}</button>)}
-        </div>
-        <div className="studio-track-list" style={{ width: timelineWidth }}>
+      <div className="studio-tracks-scroll" style={{ width: "100%" }}>
+        <div className="studio-tracks-canvas" style={{ width: `${timelineWidth}px` }}>
           {TRACKS.map((track) => {
             const Icon = track.icon;
-            return <div className="studio-track-row" key={track.id}>
-              <div className="studio-track-label"><Icon size={14} /><span>{track.label}</span><small>{track.hint}</small></div>
-              {track.id === "lyrics" ? <div className="studio-track-lane studio-lyric-lane">
-                {lyricLines.filter((line) => line.startMs >= 0 && line.startMs <= safeDuration * 1000).map((line) => {
-                  const left = line.startMs / 1000 / safeDuration * 100;
-                  const nextLine = lyricLines.find((item) => item.startMs > line.startMs);
-                  const width = Math.max(1.2, Math.min(100 - left, ((nextLine?.startMs ?? (line.startMs + 2000)) - line.startMs) / 1000 / safeDuration * 100));
-                  return <button key={line.id} className="studio-lyric-cue" title={`${timeLabel(line.startMs / 1000)} · ${line.text}`} style={{ left: `${left}%`, width: `${width}%` }} onClick={() => seek(line.startMs / 1000)} onDoubleClick={() => {
-                    const next = window.prompt("Set lyric start time (seconds)", String((line.startMs / 1000).toFixed(2)));
-                    if (next !== null && next.trim() && Number.isFinite(Number(next))) onMoveLyric(line.id, snapSeconds(Math.max(0, Math.min(duration || Number(next), Number(next))), project.snapEnabled) * 1000);
-                  }}>{line.text}</button>;
-                })}
-                {lyricLines.every((line) => line.startMs < 0) && <span className="studio-empty-lane">Import or timestamp lyrics to see cue points</span>}
-              </div> : <div className="studio-track-lane" ref={(node) => { laneRefs.current[track.id as StudioTrackKind] = node; }}>
-                {track.id === "audio" && <div className="studio-audio-clip" style={{ left: 0, width: `${Math.min(100, (duration || 1) / safeDuration * 100)}%` }}><Music2 size={12} /><span>{trackName !== "Choose a track to begin" ? trackName : "No source media"}</span></div>}
-                {trackClips(track.id).map((clip) => {
-                  const left = clip.startSec / safeDuration * 100;
-                  const width = Math.max(1, Math.min(100 - left, clip.durationSec / safeDuration * 100));
-                  return <button key={clip.id} className={`studio-clip studio-clip-${clip.track} ${selectedClipId === clip.id ? "selected" : ""} ${clip.enabled ? "" : "disabled"}`} style={{ left: `${left}%`, width: `${width}%` }} onClick={() => setSelectedClipId(clip.id)} onPointerDown={(event) => beginDrag(event, clip)} onPointerMove={(event) => moveDrag(event, track.id as StudioTrackKind)} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} title={`${clip.name} · ${timeLabel(clip.startSec)}`}>
-                    <span className="studio-clip-title">{track.id === "visualizer" ? <Waves size={12} /> : <Type size={12} />}{clip.name}</span>
-                    <span className="studio-clip-resize" role="presentation" onPointerDown={(event) => beginDrag(event, clip, "resize")} />
-                  </button>;
-                })}
-                {track.id === "visualizer" && !trackClips("visualizer").length && <span className="studio-empty-lane">Enable or add a visualizer layer</span>}
-              </div>}
-            </div>;
+            return (
+              <div key={track.id} className="studio-track-row">
+                <div className="studio-track-header">
+                  <span><Icon size={13} /> {track.label}</span>
+                  <small>{track.hint}</small>
+                </div>
+
+                {track.id === "lyrics" ? <div className="studio-track-lane studio-lyric-lane">
+                  {lyricLines.filter((line) => line.startMs >= 0 && line.startMs <= safeDuration * 1000).map((line) => {
+                    const left = Math.max(0, Math.min(100, (line.startMs / 1000 / safeDuration) * 100));
+                    const nextLine = lyricLines.find((item) => item.startMs > line.startMs);
+                    const width = Math.max(2, Math.min(100 - left, (((nextLine?.startMs ?? (line.startMs + 2000)) - line.startMs) / 1000 / safeDuration) * 100));
+                    return <button key={line.id} className="studio-lyric-cue" title={`${timeLabel(line.startMs / 1000)} · ${line.text}`} style={{ left: `${left}%`, width: `${width}%` }} onClick={() => seek(line.startMs / 1000)} onDoubleClick={() => {
+                      const next = window.prompt("Set lyric start time (seconds)", String((line.startMs / 1000).toFixed(2)));
+                      if (next !== null && next.trim() && Number.isFinite(Number(next))) onMoveLyric(line.id, snapSeconds(Math.max(0, Math.min(duration || Number(next), Number(next))), project.snapEnabled) * 1000);
+                    }}><span>{line.text}</span></button>;
+                  })}
+                  {lyricLines.every((line) => line.startMs < 0) && <span className="studio-empty-lane">Import or timestamp lyrics to see cue points</span>}
+                </div> : <div
+                  ref={(element) => { if (track.id !== "lyrics") laneRefs.current[track.id] = element; }}
+                  className="studio-track-lane"
+                  style={{ width: `${timelineLaneWidth}px` }}
+                >
+                  {trackClips(track.id).map((clip) => {
+                    const left = Math.max(0, Math.min(100, (clip.startSec / safeDuration) * 100));
+                    const width = Math.max(2, Math.min(100 - left, (clip.durationSec / safeDuration) * 100));
+                    const isSelected = selectedClipId === clip.id;
+                    return (
+                      <button
+                        key={clip.id}
+                        type="button"
+                        aria-label={`Clip: ${clip.name}`}
+                        className={`studio-clip studio-clip-${clip.track} ${isSelected ? "selected" : ""} ${clip.enabled ? "" : "disabled"} ${isDragging && dragRef.current?.clipId === clip.id ? "dragging" : ""}`}
+                        style={{ left: `${left}%`, width: `${width}%` }}
+                        onClick={() => setSelectedClipId(clip.id)}
+                        onPointerDown={(event) => beginDrag(event, clip, "move")}
+                        onPointerMove={(event) => moveDrag(event, clip.track)}
+                        onPointerUp={endDrag}
+                        onPointerCancel={endDrag}
+                      >
+                        <span className="studio-clip-title">{clip.name}</span>
+                        {clip.track === "overlay" && <span
+                          className="studio-clip-resize"
+                          role="slider"
+                          aria-label={`Resize ${clip.name}`}
+                          aria-valuenow={clip.durationSec}
+                          tabIndex={0}
+                          onPointerDown={(event) => beginDrag(event, clip, "resize")}
+                          onPointerMove={(event) => moveDrag(event, clip.track)}
+                          onPointerUp={endDrag}
+                          onPointerCancel={endDrag}
+                        />}
+                      </button>
+                    );
+                  })}
+                </div>}
+              </div>
+            );
           })}
-          <div className="studio-playhead" style={{ left: `${104 + Math.max(0, Math.min(1, currentTime / safeDuration)) * timelineLaneWidth}px` }}><span /></div>
         </div>
       </div>
-      {selectedClip && selectedClip.track === "overlay" && <div className="studio-clip-inspector">
-        <div className="studio-inspector-title"><span><Type size={14} /> SELECTED OVERLAY</span><button onClick={() => setProject((current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== selectedClip.id) }))}>Delete clip</button></div>
-        <div className="studio-inspector-fields">
-          <label className="studio-field"><span>Layer name</span><input maxLength={200} value={selectedClip.name} onChange={(event) => updateClip(selectedClip.id, { name: event.target.value })} /></label>
-          <label className="studio-field"><span>Text</span><input maxLength={500} value={selectedClip.text ?? ""} onChange={(event) => updateClip(selectedClip.id, { text: event.target.value })} /></label>
-          <label className="studio-field"><span>Start · seconds</span><input type="number" min={0} max={safeDuration} step={project.snapEnabled ? 0.25 : 0.05} value={selectedClip.startSec} onChange={(event) => updateClip(selectedClip.id, { startSec: Number(event.target.value) })} /></label>
-          <label className="studio-field"><span>Duration · seconds</span><input type="number" min={0.25} max={safeDuration} step={project.snapEnabled ? 0.25 : 0.05} value={selectedClip.durationSec} onChange={(event) => updateClip(selectedClip.id, { durationSec: Number(event.target.value) })} /></label>
-          <label className="studio-toggle"><input type="checkbox" checked={selectedClip.enabled} onChange={(event) => updateClip(selectedClip.id, { enabled: event.target.checked })} /> Layer visible</label>
+
+      {selectedClip && selectedClip.track === "overlay" && (
+        <div className="studio-inspector">
+          <div className="inspector-label">SELECTED CLIP · {selectedClip.name}</div>
+          <div className="studio-inspector-grid">
+            <label className="studio-field"><span>Overlay text</span><input maxLength={240} value={selectedClip.text ?? ""} onChange={(event) => updateClip(selectedClip.id, { text: event.target.value })} /></label>
+            <label className="studio-field"><span>Start · seconds</span><input type="number" step={0.25} min={0} max={safeDuration} value={Number(selectedClip.startSec.toFixed(2))} onChange={(event) => updateClip(selectedClip.id, { startSec: Number(event.target.value) })} /></label>
+            <label className="studio-field"><span>Duration · seconds</span><input type="number" step={0.25} min={0.25} max={safeDuration} value={Number(selectedClip.durationSec.toFixed(2))} onChange={(event) => updateClip(selectedClip.id, { durationSec: Number(event.target.value) })} /></label>
+            <div className="studio-clip-actions">
+              <label className="studio-toggle"><input type="checkbox" checked={selectedClip.enabled} onChange={(event) => updateClip(selectedClip.id, { enabled: event.target.checked })} /> Enabled</label>
+              <button className="secondary-action danger" onClick={() => removeClip(selectedClip.id)}>Delete clip</button>
+            </div>
+          </div>
+          <p className="studio-inspector-help">Drag a clip to move it; drag its right handle to change its duration. Double-click a lyric cue to adjust its start time.</p>
         </div>
-        <p className="studio-inspector-help">Drag a clip to move it; drag its right handle to change its duration. Double-click a lyric cue to adjust its start time.</p>
-      </div>}
-      {isDragging && <div className="studio-drag-hint">Release to finish editing clip timing</div>}
+      )}
       {notice && <div className="lyrics-notice" role="status">{notice}</div>}
       {warning && <div className="lyrics-warning" role="alert">{warning}</div>}
-      <div className="studio-footnote"><Sparkles size={13} /> Project settings auto-save in this browser. Exported .wavy.json files contain timeline metadata only — source media is never embedded. Video export records the rendered canvas in real time; MP4 is used only when the browser exposes a compatible encoder, otherwise the download is WebM.</div>
+      <div className="studio-footnote"><Sparkles size={13} /> Project settings auto-save in this browser. Exported .wavy.json files contain timeline metadata and word timings - source media is never embedded. Video export records the rendered canvas in real time; MP4 is used only when the browser exposes a compatible encoder, otherwise the download is WebM.</div>
     </section>
   );
 }

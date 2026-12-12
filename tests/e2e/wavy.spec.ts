@@ -26,7 +26,6 @@ function expectValidAudioArtifact(outputPath: string, expectedCodec: string) {
   expect(Number(meanVolume?.[1])).toBeLessThan(-10);
 }
 
-
 function expectValidVideoArtifact(outputPath: string) {
   const metadata = JSON.parse(execFileSync("ffprobe", [
     "-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate:format=duration",
@@ -131,6 +130,109 @@ test("project JSON exports and imports settings safely", async ({ page }) => {
   await expect(page.getByRole("status").filter({ hasText: "Project settings and timeline imported" })).toBeVisible();
 });
 
+test("word-timing editor splits line into words, assigns timings, and updates verification", async ({ page }) => {
+  await page.locator("#lrc-input").setInputFiles({
+    name: "words-qa.lrc",
+    mimeType: "text/plain",
+    buffer: Buffer.from("[00:01.00]Testing word timing engine\n"),
+  });
+  const lineButton = page.locator(".lyric-line").filter({ hasText: "Testing word timing engine" });
+  await expect(lineButton).toBeVisible();
+  await lineButton.click();
+
+  const splitBtn = page.getByRole("button", { name: "Split line into words" });
+  await expect(splitBtn).toBeVisible();
+  await splitBtn.click();
+
+  const chips = page.locator(".word-chip-text");
+  await expect(chips.first()).toHaveText("Testing");
+  await expect(chips).toHaveCount(4);
+
+  await expect(page.getByText("ESTIMATED FALLBACK")).toBeVisible();
+
+  const startInput = page.locator(".word-time-input input").first();
+  const endInput = page.locator(".word-time-input input").nth(1);
+  await startInput.fill("1000");
+  await endInput.fill("1400");
+
+  await expect(page.getByText("VERIFIED TIMINGS")).toBeVisible();
+
+  await page.getByRole("button", { name: "Bounce" }).click();
+  await expect(page.locator(".karaoke-word-stage")).toHaveClass(/preset-bounce/);
+});
+
+test("visualizer allows switching to sawtooth mode and displays active readout", async ({ page }) => {
+  const sawtoothTab = page.getByRole("tab", { name: "Sawtooth" });
+  await expect(sawtoothTab).toBeVisible();
+  await sawtoothTab.click();
+  await expect(sawtoothTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".canvas-readout")).toContainText("SAWTOOTH");
+});
+
+test("automatic lyrics generation opens modal, runs simulation, and applies verified lyrics", async ({ page }) => {
+  // Load mock audio track so generation action is available
+  await page.locator("#audio-input").setInputFiles({
+    name: "test-track.mp3",
+    mimeType: "audio/mpeg",
+    buffer: Buffer.from("ID3dummy-mp3-bytes"),
+  });
+
+  const generateBtn = page.getByRole("button", { name: "Generate lyrics" });
+  await expect(generateBtn).toBeVisible();
+  await generateBtn.click();
+
+  // Modal dialog is opened
+  const modal = page.getByRole("dialog");
+  await expect(modal).toBeVisible();
+  await expect(modal.getByText("AUTOMATIC LYRICS GENERATION")).toBeVisible();
+
+  // Select demo provider
+  await modal.locator("#provider-select").selectOption("mock");
+
+  // Click generate
+  const runBtn = modal.getByRole("button", { name: "Generate Lyrics" });
+  await runBtn.click();
+
+  // Review screen
+  await expect(modal.getByText(/Recognition Successful/)).toBeVisible({ timeout: 10_000 });
+
+  // Apply to workspace
+  const applyBtn = modal.getByRole("button", { name: "Apply to Lyrics Workspace" });
+  await applyBtn.click();
+
+  // Modal closed and lyrics visible in timeline
+  await expect(modal).not.toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Generated 4 synchronized lyric lines with word timings" })).toBeVisible();
+  await expect(page.locator(".lyric-line")).toHaveCount(4);
+});
+
+test("NIMO CORE is default transcription provider without requiring client API key", async ({ page }) => {
+  await page.locator("#audio-input").setInputFiles({
+    name: "test-track-nimo.mp3",
+    mimeType: "audio/mpeg",
+    buffer: Buffer.from("ID3dummy-mp3-bytes"),
+  });
+
+  await page.getByRole("button", { name: "Generate lyrics" }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal).toBeVisible();
+
+  // NIMO CORE is selected by default
+  const providerSelect = modal.locator("#provider-select");
+  await expect(providerSelect).toHaveValue("nimo");
+
+  // Backend URL input is present and prefilled
+  const nimoUrlInput = modal.locator("#nimo-url-input");
+  await expect(nimoUrlInput).toBeVisible();
+  await expect(nimoUrlInput).toHaveValue(/http:\/\/localhost:8787/);
+
+  // No API key input field is rendered for NIMO CORE
+  await expect(modal.locator("#apikey-input")).not.toBeVisible();
+  await expect(modal.getByText(/NIMO CORE manages the OpenRouter \/ Whisper API key on the backend/)).toBeVisible();
+
+  await modal.getByRole("button", { name: "Cancel" }).click();
+  await expect(modal).not.toBeVisible();
+});
 
 test("Studio renders a playable video artifact with synchronized source audio", async ({ page }) => {
   test.skip(!hasMediaFixture, "CI generates an MP4 fixture before running browser tests.");

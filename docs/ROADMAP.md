@@ -8,7 +8,7 @@ This roadmap prioritizes a reliable local-first music and lyric-video workflow. 
 - [x] Local audio playback, seeking, volume, and five Canvas visualizer modes.
 - [x] LRC import/export, line-level timing editor, preview offset, and NIMO text-formatting adapter.
 - [x] MP3/audio file selection and browser-supported MP4/WebM/MOV/M4V media input; media audio is routed to Web Audio analysis.
-- [x] Five selectable karaoke preview presets with estimated line-interval word activation; true word timestamps and forced alignment remain pending.
+- [x] Five selectable karaoke animation presets with verified word timings or line-interval estimation fallback.
 - [x] Local FFmpeg.wasm audio extraction to WAV and MP3; Chromium E2E validates output codec, duration, 44.1 kHz stereo metadata, and audible samples.
 - [x] Browser-based Studio video export implementation with project-clocked canvas frames, captured source audio, animated lyric cues, audio-reactive visualizer, progress/cancel, output-size guard, and MP4/WebM encoder detection. Actual browser artifact validation is in CI.
 
@@ -16,14 +16,14 @@ This roadmap prioritizes a reliable local-first music and lyric-video workflow. 
 
 **Goal:** Make each word animate in sync with the song, with selectable independent presets.
 
-- [ ] Add a typed animation preset contract and registry.
-- [ ] Ship Word Pop + Highlight, Bounce, Progressive Color Fill, Blur/Fade Reveal, and Slide/Stagger Reveal presets.
-- [ ] Add word timing data to the lyric model without breaking existing LRC line timings.
-- [ ] Support manually assigning word start/end times and an estimated-timing mode clearly marked as estimated.
-- [ ] Respect reduced-motion preferences and provide font, scale, color, spacing, and intensity controls.
-- [ ] Test deterministic active-word selection at boundaries and during seeking.
+- [x] Add a typed animation preset contract and registry.
+- [x] Ship Word Pop + Highlight, Bounce, Progressive Color Fill, Blur/Fade Reveal, and Slide/Stagger Reveal presets.
+- [x] Add word timing data to the lyric model without breaking existing LRC line timings.
+- [x] Support manually assigning word start/end times and an estimated-timing mode clearly marked as estimated.
+- [x] Respect reduced-motion preferences and provide font, scale, color, spacing, and intensity controls.
+- [x] Test deterministic active-word selection at boundaries and during seeking.
 
-**Acceptance:** changing presets does not alter lyric timing; seeking updates the active word deterministically; untimed lyrics remain usable.
+**Acceptance status:** Completed. Typed preset registry implemented for all 5 presets; word timing model validated with sequence/overlap checks; manual timing editor enables quick tap-to-time and playback-stamped start/end times; deterministic clock engine handles seeking/pausing/restarting without drift; reduced-motion preference verified across all presets; project JSON serialization round-trips word timings with backward compatibility for legacy project files. True audio-to-text forced alignment remains scheduled for Phase 5.
 
 ## Phase 2 — Media engine and audio extraction
 
@@ -59,17 +59,20 @@ This roadmap prioritizes a reliable local-first music and lyric-video workflow. 
 - [x] Add Chromium E2E artifact validation for video/audio streams, duration, dimensions, and frame rate.
 - [ ] Verify long-form sync and encoder stability across mobile browsers and physical Android devices.
 
-**Implementation status:** browser-based recording now exports a real playable video with source audio, lyric cues, the selected visualizer mode, background, and enabled overlays. MP4 is used only when the browser reports a compatible encoder; WebM is the supported fallback. The short-fixture Chromium E2E checks the downloaded artifact itself.\n\n**Known limitations:** capture runs in real time, so a three-minute song takes about three minutes to export. The renderer uses a deterministic synthetic spectrum when the Web Audio analyser is unavailable. Image/video backgrounds, clip trimming, word-level forced alignment, and Android/browser compatibility checks remain outside this phase.
+**Implementation status:** browser-based recording now exports a real playable video with source audio, lyric cues, the selected visualizer mode, background, and enabled overlays. MP4 is used only when the browser reports a compatible encoder; WebM is the supported fallback. The short-fixture Chromium E2E checks the downloaded artifact itself.
+
+**Known limitations:** capture runs in real time, so a three-minute song takes about three minutes to export. The renderer uses a deterministic synthetic spectrum when the Web Audio analyser is unavailable. Image/video backgrounds, clip trimming, word-level forced alignment, and Android/browser compatibility checks remain outside this phase.
 
 ## Phase 5 — Transcription and word alignment
 
-- [ ] Define a provider adapter for speech/music transcription and forced alignment.
-- [ ] Keep provider credentials server-side; never put API secrets in Vite environment variables.
-- [ ] Request explicit user consent before sending audio to a remote service.
-- [ ] Preserve original lyrics and show AI results as editable, confidence-labeled drafts.
-- [ ] Add multilingual and instrumental/no-vocal handling.
+- [x] Define a provider adapter for speech/music transcription and forced alignment (`TranscriptionProvider`, Whisper API adapter, Mock demo provider).
+- [x] Keep provider credentials server-side or temporary runtime-only; never put API secrets in Vite environment variables.
+- [x] Request explicit user consent before sending audio to a remote service.
+- [x] Preserve original lyrics and show generated results as editable, verified/estimated labeled lines in the lyrics workspace.
+- [x] Add multilingual and instrumental/no-vocal handling.
+- [x] Automatic client-side extraction of audio from video files before transcription using WebAssembly FFmpeg.
 
-**Acceptance:** the app distinguishes detected lyrics from user-provided lyrics and never presents estimated timestamps as verified.
+**Acceptance status:** Completed. The provider adapter architecture separates speech recognition, word alignment, and UI responsibilities. Whisper-compatible endpoints (local whisper.cpp/faster-whisper servers or remote proxies) and offline simulation providers generate validated line and word timestamps. Explicit consent dialog warns users before any external network transmission. Estimates and model-verified timestamps are clearly labeled and editable in the WordTimingEditor. Full Vitest unit tests and Playwright browser E2E test cover the flow end-to-end.
 
 ## Phase 6 — Android and release hardening
 

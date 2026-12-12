@@ -1,7 +1,11 @@
+import type { WordTiming } from "./word-timing";
+export type { WordTiming } from "./word-timing";
+
 export interface LyricLine {
   id: string;
   startMs: number;
   text: string;
+  words?: WordTiming[];
 }
 
 export interface ParsedLrc {

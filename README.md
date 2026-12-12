@@ -11,10 +11,10 @@ Wavy is a music player and lyric-video studio for web and Android, with real-tim
 - Five Canvas visualizers: oscilloscope, spectrum, stepped, sawtooth, and decay
 - LRC import/export with multi-timestamp, metadata, and offset support
 - Playback-synchronized lyric highlighting, line seek, manual timestamp editor, and preview offset
-- Five selectable word-level karaoke preview presets; word timing is estimated from line intervals until word-level timestamps are supplied
+- Phase 1 word-level karaoke animation engine: typed preset registry (Word Pop + Highlight, Bounce, Progressive Color Fill, Blur/Fade Reveal, Slide/Stagger Reveal), manual word timing editor, quick tap-to-time, validation against out-of-order and overlapping intervals, deterministic audio clock animation, and graceful fallback when word timestamps are unassigned
 - Studio workspace with 16:9, 9:16, and 1:1 project settings, 720p/1080p resolution presets, 24/30/60 FPS, background presets, and a live composition preview
 - Phase 4 video export: project-clocked canvas rendering, audio-reactive visualizer frames, timestamped lyrics and overlays, captured source audio, progress/cancel, estimated output size, MP4 when supported with WebM fallback, and local downloadable output
-- Multi-track timeline for source audio, visualizer, lyric cue points, and draggable/resizable text overlays; 250 ms snapping, project autosave, and versioned `.wavy.json` import/export
+- Multi-track timeline for source audio, visualizer, lyric cue points, and draggable/resizable text overlays; 250 ms snapping, project autosave, and versioned `.wavy.json` import/export with word-level lyric metadata persistence
 - Optional NIMO-CORE text-formatting assist with an explicit review/apply step
 - Responsive dark CRT-inspired UI
 
@@ -45,8 +45,8 @@ The GitHub Actions workflow runs the full Chromium suite, creates temporary vide
 
 ## Roadmap
 
-1. [x] Establish the web foundation and working audio-reactive visualizer.
-2. [x] Add timestamped lyrics/LRC import, synchronization, editing, and optional NIMO text assist.
+1. [x] Build the word-level karaoke animation engine with typed preset registry and manual timing editor.
+2. [x] Add media engine and client-side audio extraction (WAV/MP3).
 3. [x] Build the Studio timeline and Phase 4 local video rendering/export; longer-form sync and physical Android encoder validation remain pending.
 4. [ ] Package for Android with Capacitor and test on a device.
 5. [x] Add a verified optional NIMO chat adapter for user-approved lyric formatting drafts.

@@ -76,3 +76,145 @@ export async function assistWithLyrics(input: string, signal?: AbortSignal): Pro
   if (!text) throw new NimoClientError("NIMO returned no readable text. Your original lyrics were not changed.");
   return { text, source: "nimo", draft: true };
 }
+
+export interface NimoTranscribeOptions {
+  baseUrl?: string;
+  fileName?: string;
+  language?: string;
+  prompt?: string;
+  signal?: AbortSignal;
+  onProgress?: (step: string, percent?: number) => void;
+}
+
+export interface NimoTranscribeSegment {
+  id: string;
+  text: string;
+  startMs: number;
+  endMs: number;
+  words?: Array<{
+    word: string;
+    startMs: number;
+    endMs: number;
+  }>;
+}
+
+export interface NimoTranscribeResult {
+  provider: "nimo-core";
+  engine?: string;
+  hasWordTimings: boolean;
+  language?: string;
+  durationSec?: number;
+  text: string;
+  segments: NimoTranscribeSegment[];
+}
+
+/**
+ * Transcribes audio through the dedicated NIMO-CORE /api/nimo/transcribe endpoint.
+ * Reuses server-configured OpenRouter or Whisper credentials without requiring
+ * client-side secrets.
+ */
+export async function transcribeWithNimo(
+  audio: Blob | File,
+  options?: NimoTranscribeOptions
+): Promise<NimoTranscribeResult> {
+  const base = (options?.baseUrl || import.meta.env.VITE_NIMO_API_BASE_URL || "http://localhost:8787")
+    .trim()
+    .replace(/\/$/, "");
+
+  if (!base) {
+    throw new NimoClientError("NIMO CORE base URL is not configured. Set VITE_NIMO_API_BASE_URL or specify a backend URL.");
+  }
+
+  if (audio.size === 0) {
+    throw new NimoClientError("Audio file is empty. Provide a valid audio track.");
+  }
+
+  if (audio.size > 25 * 1024 * 1024) {
+    const mb = (audio.size / (1024 * 1024)).toFixed(1);
+    throw new NimoClientError(`Audio file is ${mb} MB, exceeding the 25 MB limit for NIMO CORE transcription.`);
+  }
+
+  options?.onProgress?.("Uploading audio to NIMO CORE backend…", 20);
+
+  const formData = new FormData();
+  formData.append("file", audio, options?.fileName || "audio.wav");
+  if (options?.language) formData.append("language", options.language);
+  if (options?.prompt) formData.append("prompt", options.prompt);
+
+  let response: Response;
+  try {
+    response = await fetch(`${base}/api/nimo/transcribe`, {
+      method: "POST",
+      body: formData,
+      signal: options?.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new NimoClientError(`Could not reach NIMO CORE at ${base}. Check that the backend server is running and CORS is enabled.`);
+  }
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errPayload = await response.json();
+      if (errPayload?.error) detail = errPayload.error;
+    } catch {
+      // Ignore json parse error
+    }
+
+    if (response.status === 413) throw new NimoClientError("Audio payload too large for NIMO CORE (max 25 MB).");
+    if (response.status === 415) throw new NimoClientError("Audio format not supported by NIMO CORE.");
+    if (response.status === 429) throw new NimoClientError("NIMO CORE rate limit reached. Please wait a moment and try again.");
+    if (response.status === 503) {
+      throw new NimoClientError(
+        `NIMO CORE transcription is not ready: ${detail}. Set OPENROUTER_API_KEY with an audio model or WHISPER_API_URL on the server.`
+      );
+    }
+    throw new NimoClientError(`NIMO CORE transcription failed: ${detail}`);
+  }
+
+  options?.onProgress?.("Processing recognized segments and timestamps…", 80);
+
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch {
+    throw new NimoClientError("NIMO CORE returned an invalid JSON response.");
+  }
+
+  const record = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+  const rawSegments = Array.isArray(record.segments) ? record.segments : [];
+
+  const segments: NimoTranscribeSegment[] = rawSegments.map((s, idx) => {
+    const seg = s as Record<string, unknown>;
+    const rawWords = Array.isArray(seg.words) ? seg.words : undefined;
+    const words = rawWords?.map((w) => {
+      const wordObj = w as Record<string, unknown>;
+      return {
+        word: String(wordObj.word || "").trim(),
+        startMs: Number(wordObj.startMs || 0),
+        endMs: Number(wordObj.endMs || 0),
+      };
+    }).filter((w) => Boolean(w.word));
+
+    return {
+      id: String(seg.id || `seg-${idx}`),
+      text: String(seg.text || "").trim(),
+      startMs: Math.max(0, Math.round(Number(seg.startMs || 0))),
+      endMs: Math.max(0, Math.round(Number(seg.endMs || 0))),
+      words: words && words.length > 0 ? words : undefined,
+    };
+  }).filter((s) => Boolean(s.text));
+
+  const hasWordTimings = Boolean(record.hasWordTimings) && segments.some((s) => s.words && s.words.length > 0);
+
+  return {
+    provider: "nimo-core",
+    engine: typeof record.engine === "string" ? record.engine : undefined,
+    hasWordTimings,
+    language: typeof record.language === "string" ? record.language : undefined,
+    durationSec: typeof record.durationSec === "number" ? record.durationSec : undefined,
+    text: String(record.text || segments.map((s) => s.text).join("\n")),
+    segments,
+  };
+}

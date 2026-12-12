@@ -48,3 +48,69 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+const CORE_BASE_URL = "https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/esm";
+
+export async function prepareAudioForTranscription(
+  file: File,
+  options?: {
+    onProgress?: (ratio: number, status: string) => void;
+    signal?: AbortSignal;
+  }
+): Promise<{ audioBlob: Blob; fileName: string }> {
+  if (!isSupportedVideoFile(file)) {
+    return { audioBlob: file, fileName: file.name };
+  }
+
+  options?.onProgress?.(0.1, "Loading WebAssembly audio extractor…");
+  const { FFmpeg } = await import("@ffmpeg/ffmpeg");
+  const { fetchFile, toBlobURL } = await import("@ffmpeg/util");
+
+  const ffmpeg = new FFmpeg();
+
+  if (options?.signal?.aborted) {
+    throw new DOMException("Audio preparation cancelled.", "AbortError");
+  }
+
+  options?.signal?.addEventListener("abort", () => {
+    try { ffmpeg.terminate(); } catch { /* ignore */ }
+  });
+
+  const coreURL = await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.js`, "text/javascript");
+  const wasmURL = await toBlobURL(`${CORE_BASE_URL}/ffmpeg-core.wasm`, "application/wasm");
+
+  await ffmpeg.load({ coreURL, wasmURL });
+  if (options?.signal?.aborted) {
+    throw new DOMException("Audio preparation cancelled.", "AbortError");
+  }
+
+  options?.onProgress?.(0.3, "Decoding source media…");
+  const inputName = getExtractionInputName(file.name);
+  await ffmpeg.writeFile(inputName, await fetchFile(file));
+
+  ffmpeg.on("progress", ({ progress }) => {
+    if (Number.isFinite(progress)) {
+      options?.onProgress?.(0.3 + progress * 0.6, "Extracting audio track…");
+    }
+  });
+
+  const exitCode = await ffmpeg.exec([
+    "-i", inputName,
+    "-map", "0:a:0",
+    "-vn",
+    "-c:a", "pcm_s16le",
+    "-ar", "16000",
+    "-ac", "1",
+    "-f", "wav",
+    "output.wav",
+  ]);
+
+  if (exitCode !== 0) {
+    throw new Error("Could not extract audio track from video. Video may have no audio.");
+  }
+
+  const result = await ffmpeg.readFile("output.wav");
+  const blob = new Blob([new Uint8Array(result as Uint8Array).buffer as ArrayBuffer], { type: "audio/wav" });
+  const baseName = file.name.replace(/\.[^.]+$/, "");
+  return { audioBlob: blob, fileName: `${baseName}.wav` };
+}

@@ -5,6 +5,7 @@ import {
   normalizeClip,
   parseStudioProject,
   snapSeconds,
+  type StudioProject,
 } from "./model";
 
 describe("Wavy Studio project model", () => {
@@ -12,6 +13,7 @@ describe("Wavy Studio project model", () => {
     const project = createDefaultProject();
     expect(project.schemaVersion).toBe(1);
     expect(project.clips.map((clip) => clip.track)).toEqual(["audio", "visualizer", "overlay"]);
+    expect(project.karaokePreset).toBe("pop");
   });
 
   it("maps aspect ratios to expected 1080 output dimensions", () => {
@@ -37,10 +39,70 @@ describe("Wavy Studio project model", () => {
     expect(parseStudioProject(JSON.stringify(project))).toEqual(project);
   });
 
+  it("round-trips project JSON containing karaokePreset and word-level lyrics", () => {
+    const project: StudioProject = {
+      ...createDefaultProject(),
+      karaokePreset: "bounce",
+      lyrics: [
+        {
+          id: "line-1",
+          startMs: 2500,
+          text: "Wavy studio vibes",
+          words: [
+            { id: "w1", lineId: "line-1", text: "Wavy", startMs: 2500, endMs: 2900 },
+            { id: "w2", lineId: "line-1", text: "studio", startMs: 2900, endMs: 3400 },
+            { id: "w3", lineId: "line-1", text: "vibes", startMs: 3400, endMs: 3900 },
+          ],
+        },
+      ],
+    };
+    const serialized = JSON.stringify(project);
+    const parsed = parseStudioProject(serialized);
+    expect(parsed).toEqual(project);
+    expect(parsed.lyrics?.[0].words).toHaveLength(3);
+    expect(parsed.karaokePreset).toBe("bounce");
+  });
+
+  it("backward-compatible defaults for legacy projects without karaokePreset or lyrics", () => {
+    const legacyJson = JSON.stringify({
+      schemaVersion: 1,
+      name: "Legacy Project",
+      aspectRatio: "16:9",
+      resolution: 1080,
+      frameRate: 30,
+      background: "midnight",
+      showLyrics: true,
+      showVisualizer: true,
+      snapEnabled: true,
+      pixelsPerSecond: 42,
+      clips: [
+        { id: "audio-main", track: "audio", name: "Audio", startSec: 0, durationSec: 0, enabled: true },
+      ],
+    });
+    const parsed = parseStudioProject(legacyJson);
+    expect(parsed.karaokePreset).toBe("pop");
+    expect(parsed.lyrics).toBeUndefined();
+  });
+
   it("rejects duplicate clip IDs in imported projects", () => {
     const project = createDefaultProject();
     project.clips.push({ ...project.clips[0], name: "Duplicate ID" });
     expect(() => parseStudioProject(JSON.stringify(project))).toThrow(/duplicate clip IDs/);
+  });
+
+  it("rejects malformed word timings in imported projects", () => {
+    const badJson = JSON.stringify({
+      ...createDefaultProject(),
+      lyrics: [
+        {
+          id: "line-1",
+          startMs: 1000,
+          text: "Hello",
+          words: [{ id: "w1", text: "Hello", startMs: "not a number" }],
+        },
+      ],
+    });
+    expect(() => parseStudioProject(badJson)).toThrow(/malformed word timing/);
   });
 
   it("rejects unknown schema versions, malformed settings, and excessive clips", () => {

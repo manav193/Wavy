@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Download, FileText, Music2, RefreshCw, Sparkles, Timer, Upload, WandSparkles } from "lucide-react";
 import { activeLyricIndex, formatLrcTimestamp, parseLrc, serializeLrc, type LyricLine } from "./lrc";
 import { assistWithLyrics, NimoClientError } from "../services/nimo-client";
+import {
+  computeKaraokeState,
+  listKaraokePresets,
+  type KaraokePresetId,
+} from "./karaoke-registry";
+import { hasVerifiedWordTimings, type WordTiming } from "./word-timing";
+import WordTimingEditor from "./WordTimingEditor";
+import GenerateLyricsModal from "./GenerateLyricsModal";
 
 interface LyricsWorkspaceProps {
   currentTime: number;
@@ -9,6 +17,12 @@ interface LyricsWorkspaceProps {
   seek: (seconds: number) => void;
   onLinesChange?: (lines: LyricLine[]) => void;
   timelineTimingEdit?: { id: string; startMs: number; nonce: number } | null;
+  externalLines?: LyricLine[];
+  activePreset?: KaraokePresetId;
+  onPresetChange?: (preset: KaraokePresetId) => void;
+  sourceFile?: File | null;
+  trackName?: string;
+  trackUrl?: string;
 }
 
 function makeId() {
@@ -17,8 +31,20 @@ function makeId() {
     : `line-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export default function LyricsWorkspace({ currentTime, duration, seek, onLinesChange, timelineTimingEdit }: LyricsWorkspaceProps) {
-  const [lines, setLines] = useState<LyricLine[]>([]);
+export default function LyricsWorkspace({
+  currentTime,
+  duration,
+  seek,
+  onLinesChange,
+  timelineTimingEdit,
+  externalLines,
+  activePreset = "pop",
+  onPresetChange,
+  sourceFile,
+  trackName = "",
+  trackUrl = "",
+}: LyricsWorkspaceProps) {
+  const [lines, setLines] = useState<LyricLine[]>(() => externalLines ?? []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [offsetMs, setOffsetMs] = useState(0);
   const [plainText, setPlainText] = useState("");
@@ -27,14 +53,21 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
   const [message, setMessage] = useState("");
   const [warning, setWarning] = useState("");
   const [showEditor, setShowEditor] = useState(true);
-  const [animationPreset, setAnimationPreset] = useState<"pop" | "bounce" | "fill" | "fade" | "slide">("pop");
-  const animationPresets = [
-    { id: "pop", label: "Pop + highlight" },
-    { id: "bounce", label: "Bounce" },
-    { id: "fill", label: "Color fill" },
-    { id: "fade", label: "Blur reveal" },
-    { id: "slide", label: "Slide reveal" },
-  ] as const;
+  const [animationPreset, setAnimationPreset] = useState<KaraokePresetId>(activePreset);
+  const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
+
+  const presets = useMemo(() => listKaraokePresets(), []);
+
+  // Sync external lines from project imports
+  useEffect(() => {
+    if (externalLines && externalLines.length > 0) {
+      setLines(externalLines);
+      if (!selectedId && externalLines[0]) {
+        setSelectedId(externalLines[0].id);
+      }
+    }
+  }, [externalLines]);
+
   const activeIndex = useMemo(
     () => activeLyricIndex(lines, Math.max(0, currentTime * 1000 - offsetMs)),
     [lines, currentTime, offsetMs],
@@ -43,12 +76,29 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
   const previewTimeMs = Math.max(0, currentTime * 1000 - offsetMs);
   const activeLine = activeIndex >= 0 ? lines[activeIndex] : null;
   const nextTimedLine = activeIndex >= 0 ? lines.slice(activeIndex + 1).find((line) => line.startMs >= 0) : null;
-  const wordList = activeLine?.text.trim().split(/\s+/).filter(Boolean) ?? [];
   const activeLineStart = activeLine?.startMs ?? 0;
   const lineEnd = nextTimedLine?.startMs ?? Math.max(activeLineStart + 2500, duration * 1000);
-  const lineProgress = Math.max(0, Math.min(0.999, (previewTimeMs - activeLineStart) / Math.max(1, lineEnd - activeLineStart)));
-  const activeWordIndex = wordList.length ? Math.min(wordList.length - 1, Math.floor(lineProgress * wordList.length)) : -1;
-  const selectedLine = lines.find((line) => line.id === selectedId) ?? null;
+
+  // Compute deterministic animation state from playback clock
+  const karaokeState = useMemo(() => {
+    return computeKaraokeState(activeLine, previewTimeMs, animationPreset, {
+      lineEndMs: lineEnd,
+    });
+  }, [activeLine, previewTimeMs, animationPreset, lineEnd]);
+
+  const selectedIndex = useMemo(() => lines.findIndex((line) => line.id === selectedId), [lines, selectedId]);
+  const selectedLine = selectedIndex >= 0 ? lines[selectedIndex] : null;
+  const hasPrevLine = selectedIndex > 0;
+  const hasNextLine = selectedIndex >= 0 && selectedIndex < lines.length - 1;
+
+  const selectPrevLine = useCallback(() => {
+    if (hasPrevLine) setSelectedId(lines[selectedIndex - 1].id);
+  }, [hasPrevLine, lines, selectedIndex]);
+
+  const selectNextLine = useCallback(() => {
+    if (hasNextLine) setSelectedId(lines[selectedIndex + 1].id);
+  }, [hasNextLine, lines, selectedIndex]);
+
   const activeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -72,6 +122,11 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
     setMessage("Lyric cue timing updated from the Studio timeline.");
     setWarning("");
   }, [timelineTimingEdit]);
+
+  const handlePresetSelect = (presetId: KaraokePresetId) => {
+    setAnimationPreset(presetId);
+    onPresetChange?.(presetId);
+  };
 
   const importLrc = async (file?: File) => {
     if (!file) return;
@@ -123,6 +178,10 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
         return a.startMs - b.startMs;
       }));
   };
+
+  const updateLineWords = useCallback((lineId: string, nextWords: WordTiming[]) => {
+    setLines((current) => current.map((line) => (line.id === lineId ? { ...line, words: nextWords } : line)));
+  }, []);
 
   const stampSelected = () => {
     if (!selectedLine) {
@@ -178,8 +237,19 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
     setWarning("");
   };
 
+  const handleApplyGeneratedLyrics = (generatedLines: LyricLine[]) => {
+    setLines(generatedLines);
+    if (generatedLines.length > 0) {
+      setSelectedId(generatedLines[0].id);
+    }
+    setOffsetMs(0);
+    setMessage(`Generated ${generatedLines.length} synchronized lyric lines with word timings.`);
+    setWarning("");
+    onLinesChange?.(generatedLines);
+  };
+
   const resetTimings = () => {
-    setLines((current) => current.map((line) => ({ ...line, startMs: -1 })));
+    setLines((current) => current.map((line) => ({ ...line, startMs: -1, words: undefined })));
     setOffsetMs(0);
     setMessage("All timestamps cleared. Lyric text was preserved.");
     setWarning("");
@@ -193,6 +263,7 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
       </div>
 
       <div className="lyrics-toolbar">
+        <button className="lyrics-action generate-action" onClick={() => setIsGenerateModalOpen(true)}><WandSparkles size={14} /> Generate lyrics</button>
         <label className="lyrics-action" htmlFor="lrc-input"><Upload size={14} /> Import LRC</label>
         <input id="lrc-input" className="visually-hidden" type="file" accept=".lrc,.txt,text/plain" onChange={(event) => { void importLrc(event.target.files?.[0]); event.currentTarget.value = ""; }} />
         <button className="lyrics-action" onClick={() => setShowEditor((value) => !value)}><FileText size={14} /> {showEditor ? "Hide text input" : "Paste lyrics"}</button>
@@ -221,15 +292,43 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
       </div>
 
       <div className="karaoke-controls" aria-label="Karaoke animation preset">
-        <div className="karaoke-controls-heading"><span className="eyebrow">WORD ANIMATION PRESET</span><span className="karaoke-estimate">Estimated word timing</span></div>
+        <div className="karaoke-controls-heading">
+          <span className="eyebrow">WORD ANIMATION PRESET</span>
+          <span className={karaokeState.hasVerifiedWords ? "karaoke-status verified" : "karaoke-status estimate"}>
+            {karaokeState.hasVerifiedWords ? "Verified word timing" : "Estimated word timing"}
+          </span>
+        </div>
         <div className="karaoke-preset-list">
-          {animationPresets.map((preset) => <button key={preset.id} className={animationPreset === preset.id ? "karaoke-preset selected" : "karaoke-preset"} aria-pressed={animationPreset === preset.id} onClick={() => setAnimationPreset(preset.id)}>{preset.label}</button>)}
+          {presets.map((preset) => (
+            <button
+              key={preset.id}
+              className={animationPreset === preset.id ? "karaoke-preset selected" : "karaoke-preset"}
+              aria-pressed={animationPreset === preset.id}
+              onClick={() => handlePresetSelect(preset.id)}
+              title={preset.description}
+            >
+              {preset.name}
+            </button>
+          ))}
         </div>
       </div>
+
       <div className="lyric-current-preview">
         <span className="eyebrow">CURRENT LYRIC · {formatLrcTimestamp(currentTime * 1000)}</span>
         <strong className={`karaoke-word-stage preset-${animationPreset}`} aria-live="off">
-          {activeLine ? wordList.map((word, index) => <span key={`${activeLine.id}-${index}`} className={index === activeWordIndex ? "karaoke-word is-word-active" : "karaoke-word"}>{word}{index < wordList.length - 1 ? " " : ""}</span>) : "No timed line at this position"}
+          {karaokeState.words.length > 0 ? (
+            karaokeState.words.map((w, index) => (
+              <span
+                key={w.id || `${activeLine?.id}-${index}`}
+                className={w.className}
+                style={w.style}
+              >
+                {w.text}{index < karaokeState.words.length - 1 ? " " : ""}
+              </span>
+            ))
+          ) : (
+            "No timed line at this position"
+          )}
         </strong>
       </div>
 
@@ -238,34 +337,88 @@ export default function LyricsWorkspace({ currentTime, duration, seek, onLinesCh
         {lines.map((line) => {
           const isActive = line.id === activeId;
           const isSelected = line.id === selectedId;
-          return <button
-            key={line.id}
-            ref={isActive ? activeRef : undefined}
-            className={`lyric-line ${isActive ? "is-active" : ""} ${isSelected ? "is-selected" : ""}`}
-            onClick={() => { setSelectedId(line.id); if (line.startMs >= 0) seek(Math.max(0, line.startMs / 1000 + offsetMs / 1000)); }}
-          >
-            <span className="lyric-time">{line.startMs >= 0 ? formatLrcTimestamp(line.startMs) : "[--:--.--]"}</span>
-            <span className="lyric-line-text">{line.text}</span>
-            {isActive && <span className="active-tag">NOW</span>}
-          </button>;
+          const hasWords = hasVerifiedWordTimings(line);
+          return (
+            <button
+              key={line.id}
+              ref={isActive ? activeRef : undefined}
+              className={`lyric-line ${isActive ? "is-active" : ""} ${isSelected ? "is-selected" : ""}`}
+              onClick={() => {
+                setSelectedId(line.id);
+                if (line.startMs >= 0) seek(Math.max(0, line.startMs / 1000 + offsetMs / 1000));
+              }}
+            >
+              <span className="lyric-time">{line.startMs >= 0 ? formatLrcTimestamp(line.startMs) : "[--:--.--]"}</span>
+              <span className="lyric-line-text">{line.text}</span>
+              {hasWords && <span className="word-timing-indicator" title="Has manual word timestamps">WORDS</span>}
+              {isActive && <span className="active-tag">NOW</span>}
+            </button>
+          );
         })}
       </div>
 
-      {selectedLine && <div className="line-inspector">
-        <div className="inspector-label">SELECTED LINE</div>
-        <label className="line-text-field"><span>Text</span><input value={selectedLine.text} onChange={(event) => updateLine(selectedLine.id, { text: event.target.value })} aria-label="Selected lyric text" /></label>
-        <label className="line-text-field"><span>Start time (ms)</span><input type="number" min={0} max={Math.max(duration * 1000, 0)} step={10} value={selectedLine.startMs < 0 ? "" : selectedLine.startMs} placeholder="Untimed" onChange={(event) => updateLine(selectedLine.id, { startMs: event.target.value === "" ? -1 : Math.max(0, Math.min(Math.round(Number(event.target.value)), duration > 0 ? duration * 1000 : Number.MAX_SAFE_INTEGER)) })} /></label>
-        <div className="line-inspector-actions">
-          <button className="secondary-action" onClick={stampSelected}><Timer size={14} /> Set current time</button>
-          <button className="secondary-action" onClick={() => updateLine(selectedLine.id, { startMs: -1 })}>Clear time</button>
-          <button className="secondary-action" onClick={resetTimings}>Reset all</button>
+      {selectedLine && (
+        <div className="line-inspector">
+          <div className="inspector-label">SELECTED LINE</div>
+          <label className="line-text-field">
+            <span>Text</span>
+            <input
+              value={selectedLine.text}
+              onChange={(event) => updateLine(selectedLine.id, { text: event.target.value })}
+              aria-label="Selected lyric text"
+            />
+          </label>
+          <label className="line-text-field">
+            <span>Start time (ms)</span>
+            <input
+              type="number"
+              min={0}
+              max={Math.max(duration * 1000, 0)}
+              step={10}
+              value={selectedLine.startMs < 0 ? "" : selectedLine.startMs}
+              placeholder="Untimed"
+              onChange={(event) =>
+                updateLine(selectedLine.id, {
+                  startMs: event.target.value === "" ? -1 : Math.max(0, Math.min(Math.round(Number(event.target.value)), duration > 0 ? duration * 1000 : Number.MAX_SAFE_INTEGER)),
+                })
+              }
+            />
+          </label>
+          <div className="line-inspector-actions">
+            <button className="secondary-action" onClick={stampSelected}><Timer size={14} /> Set current time</button>
+            <button className="secondary-action" onClick={() => updateLine(selectedLine.id, { startMs: -1 })}>Clear time</button>
+            <button className="secondary-action" onClick={resetTimings}>Reset all</button>
+          </div>
+
+          {/* Integrated Word Timing Editor */}
+          <WordTimingEditor
+            line={selectedLine}
+            currentTime={currentTime}
+            duration={duration}
+            seek={seek}
+            onUpdateLineWords={updateLineWords}
+            onSelectPrevLine={selectPrevLine}
+            onSelectNextLine={selectNextLine}
+            hasPrevLine={hasPrevLine}
+            hasNextLine={hasNextLine}
+          />
         </div>
-      </div>}
+      )}
 
       <div className="lyrics-footer">
         <span>{lines.filter((line) => line.startMs >= 0).length} timed · {lines.filter((line) => line.startMs < 0).length} untimed · playback {formatLrcTimestamp(currentTime * 1000)}</span>
         <span>Audio remains local</span>
       </div>
+
+      <GenerateLyricsModal
+        isOpen={isGenerateModalOpen}
+        onClose={() => setIsGenerateModalOpen(false)}
+        sourceFile={sourceFile ?? null}
+        trackName={trackName}
+        trackUrl={trackUrl}
+        duration={duration}
+        onApplyLyrics={handleApplyGeneratedLyrics}
+      />
     </div>
   );
 }

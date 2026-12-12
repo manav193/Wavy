@@ -2,6 +2,50 @@ import { useEffect, useRef } from "react";
 
 export type VisualizerMode = "oscilloscope" | "spectrum" | "stepped" | "sawtooth" | "decay";
 
+export interface VisualizerPoint {
+  x: number;
+  y: number;
+}
+
+export function computeSawtoothPoints(
+  data: Uint8Array,
+  freq: Uint8Array,
+  cw: number,
+  ch: number,
+  cycles = 6,
+  pointsPerCycle = 32
+): VisualizerPoint[] {
+  const points: VisualizerPoint[] = [];
+  const centerY = ch / 2;
+  const safeDataLen = Math.max(1, data.length);
+  const safeFreqLen = Math.max(1, freq.length);
+
+  for (let c = 0; c < cycles; c++) {
+    const freqIdx = Math.min(safeFreqLen - 1, Math.floor((c / cycles) * safeFreqLen));
+    const freqFactor = (freq[freqIdx] ?? 0) / 255;
+
+    for (let j = 0; j <= pointsPerCycle; j++) {
+      const progress = j / pointsPerCycle;
+      const totalProgress = (c + progress) / cycles;
+      const x = totalProgress * cw;
+      const dataIdx = Math.min(safeDataLen - 1, Math.floor(totalProgress * safeDataLen));
+      const audioSample = ((data[dataIdx] ?? 128) - 128) / 128;
+
+      // Sawtooth ramp: ranges from +1 (top) down to -1 (bottom) as progress advances
+      const ramp = 1 - 2 * progress;
+      const amp = Math.max(0.1, Math.abs(audioSample) * 0.7 + freqFactor * 0.4);
+      const y = Math.max(
+        ch * 0.06,
+        Math.min(ch * 0.94, centerY - (ramp * amp * 0.48 + audioSample * 0.18) * ch)
+      );
+
+      points.push({ x, y });
+    }
+  }
+
+  return points;
+}
+
 export default function AudioCanvas({ analyser, mode, playing, compact = false }: {
   analyser: AnalyserNode | null;
   mode: VisualizerMode;
@@ -97,15 +141,11 @@ export default function AudioCanvas({ analyser, mode, playing, compact = false }
         }
         ctx.stroke();
       } else if (mode === "sawtooth") {
-        const cycles = 5;
-        const samples = 240;
-        for (let i = 0; i <= samples; i++) {
-          const x = i / samples * cw;
-          const t = (i / samples * cycles) % 1;
-          const y = ch * 0.18 + t * ch * 0.64;
-          if (i === 0) ctx.moveTo(x, y);
-          else if (t < 0.08) { ctx.lineTo(x, ch * 0.18); }
-          else ctx.lineTo(x, y);
+        const points = computeSawtoothPoints(data, freq, cw, ch);
+        for (let i = 0; i < points.length; i++) {
+          const pt = points[i];
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
         }
         ctx.stroke();
       } else if (mode === "decay") {

@@ -1,3 +1,7 @@
+import type { LyricLine } from "../lyrics/lrc";
+import { isKaraokePresetId, type KaraokePresetId } from "../lyrics/karaoke-registry";
+import type { WordTiming } from "../lyrics/word-timing";
+
 export type StudioAspectRatio = "16:9" | "9:16" | "1:1";
 export type StudioResolution = 720 | 1080;
 export type StudioTrackKind = "audio" | "visualizer" | "overlay";
@@ -24,6 +28,8 @@ export interface StudioProject {
   snapEnabled: boolean;
   pixelsPerSecond: number;
   clips: StudioClip[];
+  karaokePreset?: KaraokePresetId;
+  lyrics?: LyricLine[];
 }
 
 export const PROJECT_STORAGE_KEY = "wavy.studio-project.v1";
@@ -41,6 +47,7 @@ export function createDefaultProject(): StudioProject {
     showVisualizer: true,
     snapEnabled: true,
     pixelsPerSecond: 42,
+    karaokePreset: "pop",
     clips: [
       { id: "audio-main", track: "audio", name: "Source audio", startSec: 0, durationSec: 0, enabled: true },
       { id: "visualizer-main", track: "visualizer", name: "Audio visualizer", startSec: 0, durationSec: 60, enabled: true },
@@ -100,7 +107,44 @@ export function parseStudioProject(input: string): StudioProject {
     clipIds.add(item.id);
     return { ...item };
   });
-  return {
+
+  let parsedLyrics: LyricLine[] | undefined;
+  if (Array.isArray(raw.lyrics)) {
+    parsedLyrics = raw.lyrics.map((line): LyricLine => {
+      if (!line || typeof line !== "object") throw new Error("Project contains an invalid lyric line.");
+      const item = line as LyricLine;
+      if (typeof item.id !== "string" || typeof item.text !== "string" || typeof item.startMs !== "number" || !Number.isFinite(item.startMs)) {
+        throw new Error("Project contains a malformed lyric line.");
+      }
+      let words: WordTiming[] | undefined;
+      if (Array.isArray(item.words)) {
+        words = item.words.map((w): WordTiming => {
+          if (!w || typeof w !== "object") throw new Error("Project contains an invalid word timing.");
+          const word = w as WordTiming;
+          if (typeof word.id !== "string" || typeof word.text !== "string" ||
+              typeof word.startMs !== "number" || !Number.isFinite(word.startMs) ||
+              typeof word.endMs !== "number" || !Number.isFinite(word.endMs)) {
+            throw new Error("Project contains a malformed word timing.");
+          }
+          return {
+            id: word.id,
+            lineId: typeof word.lineId === "string" ? word.lineId : item.id,
+            text: word.text,
+            startMs: word.startMs,
+            endMs: word.endMs,
+          };
+        });
+      }
+      return {
+        id: item.id,
+        text: item.text,
+        startMs: item.startMs,
+        ...(words ? { words } : {}),
+      };
+    });
+  }
+
+  const result: StudioProject = {
     schemaVersion: 1,
     name: typeof raw.name === "string" ? raw.name.slice(0, 120) : defaults.name,
     aspectRatio: raw.aspectRatio as StudioAspectRatio,
@@ -112,6 +156,13 @@ export function parseStudioProject(input: string): StudioProject {
     snapEnabled: typeof raw.snapEnabled === "boolean" ? raw.snapEnabled : defaults.snapEnabled,
     pixelsPerSecond: typeof raw.pixelsPerSecond === "number" && Number.isFinite(raw.pixelsPerSecond)
       ? Math.max(18, Math.min(120, raw.pixelsPerSecond)) : defaults.pixelsPerSecond,
+    karaokePreset: isKaraokePresetId(raw.karaokePreset) ? raw.karaokePreset : defaults.karaokePreset,
     clips,
   };
+
+  if (parsedLyrics !== undefined) {
+    result.lyrics = parsedLyrics;
+  }
+
+  return result;
 }

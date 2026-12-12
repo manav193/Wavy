@@ -3,6 +3,7 @@ import { Download, Film, LoaderCircle, Square, X } from "lucide-react";
 import type { LyricLine } from "../lyrics/lrc";
 import { getCanvasDimensions, type StudioProject } from "./model";
 import type { VisualizerMode } from "../visualizer/AudioCanvas";
+import { computeKaraokeState } from "../lyrics/karaoke-registry";
 
 type ExportStatus = "idle" | "rendering" | "done" | "error" | "cancelled";
 interface VideoExporterProps {
@@ -98,8 +99,12 @@ export function drawProjectFrame(options: RenderFrameOptions): void {
       const modeScale = mode === "decay" ? Math.exp(-((i % 18) / 18) * 2) : mode === "stepped" ? Math.round(envelope * 4) / 4 : 1;
       const barHeight = Math.max(height * 0.008, height * 0.18 * envelope * ripple * modeScale);
       const x = margin + i * (barWidth + gap);
-      if (mode === "oscilloscope" || mode === "sawtooth") {
-        const y = centerY + Math.sin(i * (mode === "sawtooth" ? 0.44 : 0.16) + time * 3) * barHeight * 0.8;
+      if (mode === "sawtooth") {
+        const saw = 1 - 2 * ((i / 8) % 1);
+        const y = centerY + saw * barHeight * 0.8;
+        ctx.fillRect(x, y, barWidth, Math.max(2, height * 0.003));
+      } else if (mode === "oscilloscope") {
+        const y = centerY + Math.sin(i * 0.16 + time * 3) * barHeight * 0.8;
         ctx.fillRect(x, y, barWidth, Math.max(2, height * 0.003));
       } else {
         ctx.fillRect(x, centerY - barHeight / 2, barWidth, barHeight);
@@ -114,34 +119,119 @@ export function drawProjectFrame(options: RenderFrameOptions): void {
     if (text) {
       const fontSize = Math.round(Math.min(width * 0.058, height * 0.085));
       ctx.save();
-      ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.font = `800 ${fontSize}px Manrope, Arial, sans-serif`;
       ctx.lineJoin = "round";
       ctx.strokeStyle = project.background === "paper" ? "rgba(255,255,255,.92)" : "rgba(0,0,0,.8)";
       ctx.lineWidth = Math.max(3, fontSize * 0.13);
-      ctx.shadowColor = project.background === "paper" ? "rgba(0,0,0,.16)" : "rgba(0,0,0,.45)";
-      ctx.shadowBlur = fontSize * 0.35;
+
       const maxWidth = width * 0.84;
-      const words = text.split(/\s+/);
-      const lines: string[] = [];
-      let current = "";
-      for (const word of words) {
-        const next = current ? `${current} ${word}` : word;
-        if (ctx.measureText(next).width > maxWidth && current) {
-          lines.push(current);
-          current = word;
-        } else current = next;
+      const karaokeState = computeKaraokeState(line, time * 1000, project.karaokePreset ?? "pop");
+      const spaceWidth = ctx.measureText(" ").width;
+
+      interface CanvasWord {
+        text: string;
+        width: number;
+        isActive: boolean;
+        isPast: boolean;
+        isFuture: boolean;
+        progress: number;
       }
-      if (current) lines.push(current);
+      const wrappedLines: CanvasWord[][] = [];
+      let currentLineWords: CanvasWord[] = [];
+      let currentLineWidth = 0;
+
+      const wordsToRender: CanvasWord[] = karaokeState.words.length > 0
+        ? karaokeState.words.map((w) => ({
+            text: w.text,
+            width: ctx.measureText(w.text).width,
+            isActive: w.isActive,
+            isPast: w.isPast,
+            isFuture: w.isFuture,
+            progress: w.progress,
+          }))
+        : text.split(/\s+/).filter(Boolean).map((word) => ({
+            text: word,
+            width: ctx.measureText(word).width,
+            isActive: true,
+            isPast: false,
+            isFuture: false,
+            progress: 1,
+          }));
+
+      for (const w of wordsToRender) {
+        const addedWidth = currentLineWords.length > 0 ? spaceWidth + w.width : w.width;
+        if (currentLineWidth + addedWidth > maxWidth && currentLineWords.length > 0) {
+          wrappedLines.push(currentLineWords);
+          currentLineWords = [w];
+          currentLineWidth = w.width;
+        } else {
+          currentLineWords.push(w);
+          currentLineWidth += addedWidth;
+        }
+      }
+      if (currentLineWords.length > 0) wrappedLines.push(currentLineWords);
+
+      const displayLines = wrappedLines.slice(0, 3);
       const lineHeight = fontSize * 1.25;
       const centerY = height * 0.72;
-      lines.slice(0, 3).forEach((value, index) => {
-        const y = centerY + (index - (Math.min(lines.length, 3) - 1) / 2) * lineHeight;
-        ctx.strokeText(value, width / 2, y, maxWidth);
-        ctx.fillStyle = accent;
-        ctx.fillText(value, width / 2, y, maxWidth);
+
+      displayLines.forEach((lineWords, lineIndex) => {
+        const y = centerY + (lineIndex - (displayLines.length - 1) / 2) * lineHeight;
+        const totalWordsWidth = lineWords.reduce((sum, w) => sum + w.width, 0);
+        const totalSpacesWidth = (lineWords.length - 1) * spaceWidth;
+        const totalLineContentWidth = totalWordsWidth + totalSpacesWidth;
+        let cursorX = (width - totalLineContentWidth) / 2;
+
+        ctx.textAlign = "left";
+
+        for (const w of lineWords) {
+          ctx.save();
+          let wordY = y;
+
+          if (w.isActive) {
+            ctx.shadowBlur = fontSize * 0.45;
+            ctx.shadowColor = accent;
+
+            if (project.karaokePreset === "fill" && w.width > 0) {
+              const grad = ctx.createLinearGradient(cursorX, 0, cursorX + w.width, 0);
+              const p = Math.max(0, Math.min(1, w.progress));
+              const inactiveColor = project.background === "paper" ? "rgba(22,37,27,.35)" : "rgba(180,255,206,.38)";
+              grad.addColorStop(0, accent);
+              grad.addColorStop(p, accent);
+              grad.addColorStop(Math.min(1, p + 0.01), inactiveColor);
+              grad.addColorStop(1, inactiveColor);
+              ctx.fillStyle = grad;
+            } else {
+              ctx.fillStyle = accent;
+            }
+
+            if (project.karaokePreset === "bounce") {
+              wordY -= Math.sin(w.progress * Math.PI) * (fontSize * 0.14);
+            } else if (project.karaokePreset === "slide") {
+              wordY += (1 - Math.min(1, w.progress * 2.5)) * (fontSize * 0.12);
+            } else if (project.karaokePreset === "fade") {
+              ctx.globalAlpha = 0.35 + 0.65 * Math.min(1, w.progress * 2);
+            } else if (project.karaokePreset === "pop") {
+              ctx.shadowBlur = fontSize * 0.65;
+            }
+          } else if (w.isPast) {
+            ctx.fillStyle = project.background === "paper" ? "#16251b" : "#e8fff0";
+            ctx.shadowColor = project.background === "paper" ? "rgba(0,0,0,.15)" : "rgba(0,0,0,.45)";
+            ctx.shadowBlur = fontSize * 0.2;
+          } else {
+            ctx.fillStyle = project.background === "paper" ? "rgba(22,37,27,.35)" : "rgba(180,255,206,.38)";
+            ctx.shadowBlur = 0;
+          }
+
+          ctx.strokeText(w.text, cursorX, wordY);
+          ctx.fillText(w.text, cursorX, wordY);
+          ctx.restore();
+
+          cursorX += w.width + spaceWidth;
+        }
       });
+
       ctx.restore();
     }
   }
@@ -299,8 +389,6 @@ export default function VideoExporter({ project, lyricLines, trackUrl, duration,
     };
 
     try {
-      // Resume the Web Audio context directly from the export button gesture, before
-      // awaiting media metadata, so autoplay policies do not block the recording.
       let resumeContext: Promise<void> | null = null;
       const AudioContextCtor = window.AudioContext;
       if (AudioContextCtor) {
