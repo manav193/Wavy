@@ -234,6 +234,21 @@ test("NIMO CORE is default transcription provider without requiring client API k
   await expect(modal).not.toBeVisible();
 });
 
+test("karaoke preset stays synchronized between Lyrics workspace and Studio timeline, and Escape closes modal", async ({ page }) => {
+  const studioPresetSelect = page.getByRole("combobox", { name: "Karaoke animation" });
+  await page.getByRole("button", { name: "Progressive Color Fill" }).click();
+  await expect(studioPresetSelect).toHaveValue("fill");
+
+  await studioPresetSelect.selectOption("slide");
+  await expect(page.locator(".karaoke-word-stage")).toHaveClass(/preset-slide/);
+
+  await page.getByRole("button", { name: "Generate lyrics" }).click();
+  const modal = page.getByRole("dialog");
+  await expect(modal).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(modal).not.toBeVisible();
+});
+
 test("Studio renders a playable video artifact with synchronized source audio", async ({ page }) => {
   test.skip(!hasMediaFixture, "CI generates an MP4 fixture before running browser tests.");
   test.setTimeout(120_000);

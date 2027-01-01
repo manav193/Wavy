@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity, Disc3, FileAudio, ListMusic,
+  Activity, Disc3, FileAudio, Film, ListMusic,
   Pause, Play, Radio, SkipBack, SkipForward, Volume2, Waves,
 } from "lucide-react";
 import LyricsWorkspace from "./lyrics/LyricsWorkspace";
 import type { LyricLine } from "./lyrics/lrc";
+import type { KaraokePresetId } from "./lyrics/karaoke-registry";
 import StudioTimeline from "./studio/StudioTimeline";
 import AudioCanvas, { type VisualizerMode } from "./visualizer/AudioCanvas";
 import AudioExtractor from "./media/AudioExtractor";
@@ -38,6 +39,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(0);
   const [volume, setVolume] = useState(0.8);
   const [mode, setMode] = useState<VisualizerMode>("oscilloscope");
+  const [karaokePreset, setKaraokePreset] = useState<KaraokePresetId>("pop");
   const [lyricsOpen, setLyricsOpen] = useState(true);
   const [lyricLines, setLyricLines] = useState<LyricLine[]>([]);
   const [timelineTimingEdit, setTimelineTimingEdit] = useState<{ id: string; startMs: number; nonce: number } | null>(null);
@@ -111,15 +113,18 @@ export default function App() {
     if (!audio) return;
     const onPlay = () => setPlaying(true);
     const onPause = () => setPlaying(false);
+    const onEnded = () => setPlaying(false);
     const onTime = () => setCurrentTime(audio.currentTime);
     const onMeta = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
+    audio.addEventListener("ended", onEnded);
     audio.addEventListener("timeupdate", onTime);
     audio.addEventListener("loadedmetadata", onMeta);
     return () => {
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
+      audio.removeEventListener("ended", onEnded);
       audio.removeEventListener("timeupdate", onTime);
       audio.removeEventListener("loadedmetadata", onMeta);
     };
@@ -135,22 +140,33 @@ export default function App() {
     if (contextRef.current) void contextRef.current.close();
   }, []);
 
-  const seek = (value: number) => {
-    if (audioRef.current) audioRef.current.currentTime = value;
-  };
+  const seek = useCallback((value: number) => {
+    const safe = Number.isFinite(value) ? Math.max(0, value) : 0;
+    const clamped = duration > 0 ? Math.min(duration, safe) : safe;
+    setCurrentTime(clamped);
+    if (audioRef.current && audioRef.current.readyState > 0) {
+      audioRef.current.currentTime = clamped;
+    }
+  }, [duration]);
 
   const handleLinesChange = useCallback((nextLines: LyricLine[]) => setLyricLines(nextLines), []);
   const handleMoveLyric = useCallback((id: string, startMs: number) => {
     setTimelineTimingEdit({ id, startMs, nonce: Date.now() });
   }, []);
+  const handlePresetChange = useCallback((preset: KaraokePresetId) => setKaraokePreset(preset), []);
+
+  const scrollToSection = (selector: string) => {
+    document.querySelector(selector)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark"><Waves size={23} /></span><span>WAVY<span className="brand-dot">.</span></span></div>
         <div className="nav-label">WORKSPACE</div>
-        <button className="nav-item active"><Activity size={17} /> Player <span className="nav-indicator" /></button>
-        <button className="nav-item" onClick={() => setLyricsOpen(!lyricsOpen)}><ListMusic size={17} /> Lyrics</button>
+        <button className="nav-item active" onClick={() => scrollToSection(".monitor-panel")}><Activity size={17} /> Player <span className="nav-indicator" /></button>
+        <button className="nav-item" onClick={() => scrollToSection(".studio-workspace")}><Film size={17} /> Studio</button>
+        <button className={lyricsOpen ? "nav-item active" : "nav-item"} aria-pressed={lyricsOpen} onClick={() => setLyricsOpen(!lyricsOpen)}><ListMusic size={17} /> Lyrics</button>
         <button className="nav-item" onClick={() => document.getElementById("audio-input")?.click()}><Disc3 size={17} /> Import track</button>
         <div className="sidebar-bottom"><div className="status-light" /> AUDIO ENGINE READY <span>v0.1</span></div>
       </aside>
@@ -159,7 +175,7 @@ export default function App() {
         <header className="topbar">
           <div><div className="eyebrow">PERSONAL AUDIO LAB</div><h1>Sound, visualized.</h1></div>
           <label className="import-button" htmlFor="audio-input"><FileAudio size={17} /> Import audio</label>
-          <input id="audio-input" className="visually-hidden" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.mp4,.webm,.mov,.m4v" onChange={(event) => chooseFile(event.target.files?.[0])} />
+          <input id="audio-input" className="visually-hidden" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.mp4,.webm,.mov,.m4v" onChange={(event) => { chooseFile(event.target.files?.[0]); event.currentTarget.value = ""; }} />
         </header>
 
         <section className="monitor-panel">
@@ -197,7 +213,7 @@ export default function App() {
           <div className="info-card"><div className="card-heading"><span><Radio size={17} /> SIGNAL METRICS</span><span className="small-status">REAL-TIME</span></div><div className="metric-grid"><div><span>ENGINE</span><strong>WEB AUDIO</strong></div><div><span>RENDERER</span><strong>CANVAS 2D</strong></div><div><span>VISUAL MODES</span><strong>05</strong></div></div></div>
         </section>
         {sourceFile && isSupportedVideoFile(sourceFile) && <AudioExtractor key={`${sourceFile.name}-${sourceFile.size}-${sourceFile.lastModified}`} sourceFile={sourceFile} />}
-        <StudioTimeline currentTime={currentTime} duration={duration} seek={seek} trackName={trackName} trackUrl={trackUrl} lyricLines={lyricLines} onMoveLyric={handleMoveLyric} onImportLyrics={setLyricLines} analyser={analyserRef.current} playing={playing} visualizerMode={mode} />
+        <StudioTimeline currentTime={currentTime} duration={duration} seek={seek} trackName={trackName} trackUrl={trackUrl} lyricLines={lyricLines} onMoveLyric={handleMoveLyric} onImportLyrics={setLyricLines} analyser={analyserRef.current} playing={playing} visualizerMode={mode} karaokePreset={karaokePreset} onKaraokePresetChange={handlePresetChange} />
         <div hidden={!lyricsOpen}>
           <LyricsWorkspace
             currentTime={currentTime}
@@ -206,6 +222,8 @@ export default function App() {
             onLinesChange={handleLinesChange}
             timelineTimingEdit={timelineTimingEdit}
             externalLines={lyricLines}
+            activePreset={karaokePreset}
+            onPresetChange={handlePresetChange}
             sourceFile={sourceFile}
             trackName={trackName}
             trackUrl={trackUrl}

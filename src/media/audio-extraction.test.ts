@@ -8,6 +8,7 @@ import {
   getFileExtension,
   isSupportedVideoFile,
   MAX_EXTRACTION_BYTES,
+  prepareAudioForTranscription,
 } from "./audio-extraction";
 
 describe("media file helpers", () => {
@@ -48,5 +49,28 @@ describe("media file helpers", () => {
     expect(formatBytes(2 * 1024 * 1024)).toBe("2.0 MB");
     expect(MAX_EXTRACTION_BYTES).toBe(200 * 1024 * 1024);
     expect(formatBytes(Number.NaN)).toBe("Unknown size");
+  });
+
+  it("passes audio-only files through without invoking FFmpeg", async () => {
+    const audioFile = new File(["dummy-mp3"], "track.mp3", { type: "audio/mpeg" });
+    const result = await prepareAudioForTranscription(audioFile);
+    expect(result.audioBlob).toBe(audioFile);
+    expect(result.fileName).toBe("track.mp3");
+  });
+
+  it("rejects oversized video files before loading FFmpeg", async () => {
+    const oversizedVideo = {
+      name: "huge.mp4",
+      type: "video/mp4",
+      size: MAX_EXTRACTION_BYTES + 1,
+    } as File;
+    await expect(prepareAudioForTranscription(oversizedVideo)).rejects.toThrow(/extraction limit/i);
+  });
+
+  it("honors an already-aborted signal before loading FFmpeg", async () => {
+    const videoFile = new File(["dummy"], "clip.mp4", { type: "video/mp4" });
+    const controller = new AbortController();
+    controller.abort();
+    await expect(prepareAudioForTranscription(videoFile, { signal: controller.signal })).rejects.toThrow(/cancelled/i);
   });
 });

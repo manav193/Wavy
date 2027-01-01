@@ -315,6 +315,7 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10
 .studio-track-label span { font-size: 10px; font-weight: 700; }
 .studio-track-label small { color: #607567; font-size: 8px; }
 .studio-track-lane { position: relative; min-width: 0; min-height: 56px; background-image: repeating-linear-gradient(90deg, rgba(128,255,179,.055) 0, rgba(128,255,179,.055) 1px, transparent 1px, transparent 5%); }
+.studio-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--green); box-shadow: 0 0 8px rgba(128,255,179,.75); pointer-events: none; z-index: 4; transform: translateX(-1px); }
 .studio-audio-clip, .studio-clip, .studio-lyric-cue { position: absolute; top: 10px; height: 35px; display: flex; align-items: center; gap: 6px; overflow: hidden; border-radius: 5px; white-space: nowrap; }
 .studio-audio-clip { padding: 0 8px; border: 1px solid rgba(128,255,179,.18); background: repeating-linear-gradient(135deg, rgba(128,255,179,.12) 0, rgba(128,255,179,.12) 4px, rgba(128,255,179,.055) 4px, rgba(128,255,179,.055) 8px); color: #9dc8aa; font: 9px var(--mono); }
 .studio-audio-clip span { overflow: hidden; text-overflow: ellipsis; }
