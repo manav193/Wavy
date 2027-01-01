@@ -10,6 +10,7 @@ import {
 import { hasVerifiedWordTimings, type WordTiming } from "./word-timing";
 import WordTimingEditor from "./WordTimingEditor";
 import GenerateLyricsModal from "./GenerateLyricsModal";
+import { usePrefersReducedMotion } from "../hooks/usePrefersReducedMotion";
 
 interface LyricsWorkspaceProps {
   currentTime: number;
@@ -55,17 +56,24 @@ export default function LyricsWorkspace({
   const [showEditor, setShowEditor] = useState(true);
   const [animationPreset, setAnimationPreset] = useState<KaraokePresetId>(activePreset);
   const [isGenerateModalOpen, setIsGenerateModalOpen] = useState(false);
+  const reducedMotion = usePrefersReducedMotion();
 
   const presets = useMemo(() => listKaraokePresets(), []);
 
-  // Sync external lines from project imports
   useEffect(() => {
-    if (externalLines && externalLines.length > 0) {
-      setLines(externalLines);
-      if (!selectedId && externalLines[0]) {
-        setSelectedId(externalLines[0].id);
+    setAnimationPreset(activePreset);
+  }, [activePreset]);
+
+  // Sync external lines from project imports without clobbering local edits
+  useEffect(() => {
+    if (!externalLines || externalLines.length === 0) return;
+    setLines((current) => (current === externalLines ? current : externalLines));
+    setSelectedId((currentSelected) => {
+      if (currentSelected && externalLines.some((line) => line.id === currentSelected)) {
+        return currentSelected;
       }
-    }
+      return externalLines[0]?.id ?? null;
+    });
   }, [externalLines]);
 
   const activeIndex = useMemo(
@@ -83,8 +91,9 @@ export default function LyricsWorkspace({
   const karaokeState = useMemo(() => {
     return computeKaraokeState(activeLine, previewTimeMs, animationPreset, {
       lineEndMs: lineEnd,
+      reducedMotion,
     });
-  }, [activeLine, previewTimeMs, animationPreset, lineEnd]);
+  }, [activeLine, previewTimeMs, animationPreset, lineEnd, reducedMotion]);
 
   const selectedIndex = useMemo(() => lines.findIndex((line) => line.id === selectedId), [lines, selectedId]);
   const selectedLine = selectedIndex >= 0 ? lines[selectedIndex] : null;

@@ -15,6 +15,7 @@ import {
   type StudioTrackKind,
 } from "./model";
 import { computeKaraokeState, type KaraokePresetId } from "../lyrics/karaoke-registry";
+import { usePrefersReducedMotion } from "../hooks/usePrefersReducedMotion";
 
 interface StudioTimelineProps {
   currentTime: number;
@@ -28,6 +29,8 @@ interface StudioTimelineProps {
   analyser: AnalyserNode | null;
   playing: boolean;
   visualizerMode: VisualizerMode;
+  karaokePreset?: KaraokePresetId;
+  onKaraokePresetChange?: (preset: KaraokePresetId) => void;
 }
 
 type DragMode = "move" | "resize";
@@ -81,6 +84,8 @@ export default function StudioTimeline({
   analyser,
   playing,
   visualizerMode,
+  karaokePreset,
+  onKaraokePresetChange,
 }: StudioTimelineProps) {
   const [project, setProject] = useState<StudioProject>(readSavedProject);
   const [selectedClipId, setSelectedClipId] = useState<string | null>("overlay-title");
@@ -88,6 +93,7 @@ export default function StudioTimeline({
   const [warning, setWarning] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [showSettings, setShowSettings] = useState(true);
+  const reducedMotion = usePrefersReducedMotion();
   const dragRef = useRef<DragState | null>(null);
   const laneRefs = useRef<Partial<Record<StudioTrackKind, HTMLDivElement | null>>>({});
   const importRef = useRef<HTMLInputElement>(null);
@@ -96,6 +102,19 @@ export default function StudioTimeline({
     try { window.localStorage.setItem(PROJECT_STORAGE_KEY, JSON.stringify(project)); }
     catch { setWarning("Autosave is unavailable in this browser storage context. Export a project JSON backup."); }
   }, [project]);
+
+  // Sync external karaoke preset selection from LyricsWorkspace
+  useEffect(() => {
+    if (!karaokePreset) return;
+    setProject((current) => (current.karaokePreset === karaokePreset ? current : { ...current, karaokePreset }));
+  }, [karaokePreset]);
+
+  // Propagate saved/imported preset upward to keep LyricsWorkspace aligned
+  useEffect(() => {
+    if (project.karaokePreset) {
+      onKaraokePresetChange?.(project.karaokePreset);
+    }
+  }, [project.karaokePreset, onKaraokePresetChange]);
 
   useEffect(() => {
     if (selectedClipId && project.clips.some((clip) => clip.id === selectedClipId)) return;
@@ -107,6 +126,13 @@ export default function StudioTimeline({
     setProject((current) => {
       let changed = false;
       const clips = current.clips.map((clip) => {
+        if (clip.track === "audio") {
+          if (clip.startSec !== 0 || Math.abs(clip.durationSec - duration) > 0.01) {
+            changed = true;
+            return { ...clip, startSec: 0, durationSec: duration };
+          }
+          return clip;
+        }
         const normalized = normalizeClip(clip, duration, current.snapEnabled);
         if (normalized.startSec !== clip.startSec || normalized.durationSec !== clip.durationSec) changed = true;
         return normalized;
@@ -116,22 +142,29 @@ export default function StudioTimeline({
   }, [duration]);
 
   const safeDuration = Math.max(1, duration || 60);
+  const playheadPercent = Math.max(0, Math.min(100, (currentTime / safeDuration) * 100));
   const timelineWidth = Math.max(720, safeDuration * project.pixelsPerSecond);
   const timelineLaneWidth = Math.max(616, timelineWidth - 104);
   const selectedClip = project.clips.find((clip) => clip.id === selectedClipId) ?? null;
-  const activeLyric = useMemo(() => {
-    let active: LyricLine | null = null;
-    for (const line of lyricLines) {
-      if (line.startMs < 0) continue;
-      if (line.startMs <= currentTime * 1000) active = line;
+  const activeLyricIndex = useMemo(() => {
+    let activeIdx = -1;
+    for (let i = 0; i < lyricLines.length; i++) {
+      if (lyricLines[i].startMs < 0) continue;
+      if (lyricLines[i].startMs <= currentTime * 1000) activeIdx = i;
       else break;
     }
-    return active;
+    return activeIdx;
   }, [lyricLines, currentTime]);
+  const activeLyric = activeLyricIndex >= 0 ? lyricLines[activeLyricIndex] : null;
+  const nextTimedLyric = activeLyricIndex >= 0 ? lyricLines.slice(activeLyricIndex + 1).find((line) => line.startMs >= 0) : null;
+  const activeLineEndMs = nextTimedLyric?.startMs ?? (activeLyric ? Math.max(activeLyric.startMs + 2500, duration * 1000) : undefined);
 
   const previewKaraokeState = useMemo(() => {
-    return computeKaraokeState(activeLyric, currentTime * 1000, project.karaokePreset ?? "pop");
-  }, [activeLyric, currentTime, project.karaokePreset]);
+    return computeKaraokeState(activeLyric, currentTime * 1000, project.karaokePreset ?? "pop", {
+      lineEndMs: activeLineEndMs,
+      reducedMotion,
+    });
+  }, [activeLyric, currentTime, project.karaokePreset, activeLineEndMs, reducedMotion]);
 
   const visualizerIsActive = project.showVisualizer && project.clips.some((clip) => clip.track === "visualizer" && clip.enabled && currentTime >= clip.startSec && currentTime <= clip.startSec + clip.durationSec);
   const activeOverlay = project.clips.find((clip) =>
@@ -344,7 +377,15 @@ export default function StudioTimeline({
                   <small>{track.hint}</small>
                 </div>
 
-                {track.id === "lyrics" ? <div className="studio-track-lane studio-lyric-lane">
+                {track.id === "lyrics" ? <div
+                  className="studio-track-lane studio-lyric-lane"
+                  onClick={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    if (rect.width > 0) seek(Math.max(0, Math.min(safeDuration, ((event.clientX - rect.left) / rect.width) * safeDuration)));
+                  }}
+                >
+                  <div className="studio-playhead" aria-hidden="true" style={{ left: `${playheadPercent}%` }} />
                   {lyricLines.filter((line) => line.startMs >= 0 && line.startMs <= safeDuration * 1000).map((line) => {
                     const left = Math.max(0, Math.min(100, (line.startMs / 1000 / safeDuration) * 100));
                     const nextLine = lyricLines.find((item) => item.startMs > line.startMs);
@@ -359,7 +400,13 @@ export default function StudioTimeline({
                   ref={(element) => { if (track.id !== "lyrics") laneRefs.current[track.id] = element; }}
                   className="studio-track-lane"
                   style={{ width: `${timelineLaneWidth}px` }}
+                  onClick={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    if (rect.width > 0) seek(Math.max(0, Math.min(safeDuration, ((event.clientX - rect.left) / rect.width) * safeDuration)));
+                  }}
                 >
+                  <div className="studio-playhead" aria-hidden="true" style={{ left: `${playheadPercent}%` }} />
                   {trackClips(track.id).map((clip) => {
                     const left = Math.max(0, Math.min(100, (clip.startSec / safeDuration) * 100));
                     const width = Math.max(2, Math.min(100 - left, (clip.durationSec / safeDuration) * 100));

@@ -1,61 +1,86 @@
 # Wavy
 
-Wavy is a music player and lyric-video studio for web and Android, with real-time audio-reactive visualizations and a retro reactor/CRT visual identity.
+Wavy is a local-first music player, audio-reactive visualizer, and lyric-video studio built with React, TypeScript, and Vite.
 
-## Current foundation
+## What's included
 
-- React + TypeScript + Vite
-- Local MP3/audio playback and Web Audio API analysis
-- MP4/WebM/MOV/M4V media import where browser codecs support it; video audio is routed through the same analyser for live visualizations (no upload required)
-- In-browser video audio extraction to downloadable 44.1 kHz stereo PCM WAV or MP3 using FFmpeg WebAssembly, with progress, cancellation, useful errors, and a 200 MB source limit; Chromium E2E tests verify real output metadata and audible samples
-- Five Canvas visualizers: oscilloscope, spectrum, stepped, sawtooth, and decay
-- LRC import/export with multi-timestamp, metadata, and offset support
-- Playback-synchronized lyric highlighting, line seek, manual timestamp editor, and preview offset
-- Phase 1 word-level karaoke animation engine: typed preset registry (Word Pop + Highlight, Bounce, Progressive Color Fill, Blur/Fade Reveal, Slide/Stagger Reveal), manual word timing editor, quick tap-to-time, validation against out-of-order and overlapping intervals, deterministic audio clock animation, and graceful fallback when word timestamps are unassigned
-- Studio workspace with 16:9, 9:16, and 1:1 project settings, 720p/1080p resolution presets, 24/30/60 FPS, background presets, and a live composition preview
-- Phase 4 video export: project-clocked canvas rendering, audio-reactive visualizer frames, timestamped lyrics and overlays, captured source audio, progress/cancel, estimated output size, MP4 when supported with WebM fallback, and local downloadable output
-- Multi-track timeline for source audio, visualizer, lyric cue points, and draggable/resizable text overlays; 250 ms snapping, project autosave, and versioned `.wavy.json` import/export with word-level lyric metadata persistence
-- Optional NIMO-CORE text-formatting assist with an explicit review/apply step
-- Responsive dark CRT-inspired UI
+- **Local audio & video playback:** Import MP3, WAV, OGG, M4A, AAC, FLAC, OPUS, or browser-supported MP4/WebM/MOV/M4V files; media audio is routed through the Web Audio API analyser locally without uploading.
+- **Five Canvas 2D visualizers:** Oscilloscope, Spectrum, Stepped, Sawtooth, and Decay.
+- **In-browser audio extraction (WAV / MP3):** Extract the first audio stream from video containers to 44.1 kHz stereo PCM WAV or MP3 using FFmpeg WebAssembly, with progress, cancellation, codec error reporting, and a 200 MB source-size guard.
+- **Lyrics & word-level karaoke engine:**
+  - LRC import/export with multi-timestamp, metadata, and `[offset:]` support.
+  - Playback-synchronized lyric highlighting, line seek, manual timestamp editor, and temporary preview offset.
+  - Five karaoke animation presets (**Word Pop + Highlight**, **Bounce**, **Progressive Color Fill**, **Blur/Fade Reveal**, **Slide/Stagger Reveal**) synchronized across the Lyrics workspace, Studio preview, and Video Export, with `prefers-reduced-motion` support.
+  - Manual word-timing editor with tap-to-time, overlap/order validation, and estimated-timing fallback.
+- **Automatic lyrics generation (optional):** Provider adapter supporting a local/remote NIMO-CORE backend (`POST /api/nimo/transcribe`), OpenAI Whisper-compatible endpoints, and an offline Demo provider, with explicit external-transmission consent and automatic client-side video audio extraction.
+- **Studio timeline & local video export:**
+  - 16:9, 9:16, and 1:1 aspect ratios, 720p/1080p presets, 24/30/60 FPS, and four background themes.
+  - Multi-track timeline (Audio, Visualizer, Lyrics, Overlays) with live playhead, click-to-seek, 250 ms snapping, draggable/resizable clips, local autosave, and versioned `.wavy.json` project import/export.
+  - Real-time Canvas video export combining background, visualizer, animated karaoke lyrics, text overlays, and captured source audio (MP4 when supported, WebM fallback).
+- **Optional NIMO-CORE text-formatting assist:** Explicit user-triggered lyric formatting via `POST /api/nimo/chat` with review/apply workflow.
 
 ## Requirements
 
-- Node.js 20 or newer
-- npm 10+ (or a compatible package manager)
+- **Node.js** >= 20.19.0
+- **npm** 10+ (or compatible package manager)
+- **Optional (for full media E2E tests):** `ffmpeg` / `ffprobe` and Playwright Chromium
 
-## Development
+## Setup
+
+1. Clone the repository and install dependencies:
 
 ```bash
-npm install
-npm run dev
+git clone https://github.com/manav193/Wavy.git
+cd Wavy
+npm ci
 ```
 
-## Quality checks
+2. (Optional) Configure NIMO-CORE integration by copying `.env.example` to `.env`:
 
 ```bash
-npm ci
-npm run typecheck
-npm test
+cp .env.example .env
+```
+
+Set `VITE_NIMO_API_BASE_URL` in `.env` to your NIMO-CORE base URL (for example `http://localhost:8787`). Never store API keys or secrets in `VITE_*` variables. All core playback, visualization, audio extraction, lyrics editing, and video export features work offline without `.env`.
+
+## Run locally
+
+```bash
+# Start the Vite development server (http://localhost:5173)
+npm run dev
+
+# Build for production
 npm run build
+
+# Preview the production build locally
+npm run preview
+```
+
+## Testing & quality checks
+
+```bash
+# TypeScript typecheck
+npm run typecheck
+
+# Unit tests (Vitest)
+npm test
+
+# Production build
+npm run build
+
+# Browser E2E tests (Playwright Chromium)
 npx playwright install chromium
 npm run test:e2e
 ```
 
-The GitHub Actions workflow runs the full Chromium suite, creates temporary video fixtures, validates WAV/MP3 codec, duration, sample rate, channel count and audible signal with FFmpeg/ffprobe, validates the rendered video artifact contains video and audio streams with expected duration and frame rate, and uploads Playwright diagnostics on failure. Local media-fixture tests are skipped when the generated fixtures are absent.
+Media-fixture E2E tests (WAV/MP3 extraction and video export artifact inspection) run automatically when `tests/fixtures/sample.mp4` and `tests/fixtures/sample-silent.mp4` exist (and are skipped otherwise). The GitHub Actions workflow generates these fixtures with FFmpeg, runs the full Playwright suite, and validates output codec, duration, dimensions, frame rate, and audible signal with `ffprobe`/`ffmpeg`.
 
 ## Roadmap
 
-1. [x] Build the word-level karaoke animation engine with typed preset registry and manual timing editor.
-2. [x] Add media engine and client-side audio extraction (WAV/MP3).
-3. [x] Build the Studio timeline and Phase 4 local video rendering/export; longer-form sync and physical Android encoder validation remain pending.
-4. [ ] Package for Android with Capacitor and test on a device.
-5. [x] Add a verified optional NIMO chat adapter for user-approved lyric formatting drafts.
-6. [ ] Add dedicated audio transcription/forced-alignment through a configured backend provider.
+1. [x] Word-level karaoke animation engine with typed preset registry and manual timing editor.
+2. [x] Media engine and client-side audio extraction (WAV/MP3).
+3. [x] Studio multi-track timeline and local browser video rendering/export.
+4. [x] Optional NIMO-CORE lyric formatting adapter and provider-based transcription/word-alignment pipeline.
+5. [ ] Package for Android with Capacitor and validate encoders/storage on physical devices.
 
-See [the detailed roadmap](docs/ROADMAP.md) for the implementation phases and acceptance criteria. The repository-wide review is documented in [the QA audit](docs/QA_AUDIT.md).
-
-## NIMO integration
-
-Wavy uses the documented `POST /api/nimo/chat` endpoint for optional text-only formatting assistance. Set `VITE_NIMO_API_BASE_URL` in a local `.env` to the NIMO-CORE base URL (for example `http://localhost:8787`). This variable must contain only a base URL, never a secret. Lyrics are sent only after the user explicitly clicks **NIMO assist**, and the result is marked as an unverified draft that must be reviewed.
-
-The current NIMO chat contract does not accept audio bytes and is not a forced-alignment API. Wavy does not claim it transcribes audio or verifies timestamps. Dedicated transcription/forced alignment needs a separate backend provider adapter. Basic playback, visualization, and manual lyric sync work without NIMO.
+See [docs/ROADMAP.md](docs/ROADMAP.md), [docs/LYRICS_PIPELINE.md](docs/LYRICS_PIPELINE.md), and [docs/QA_AUDIT.md](docs/QA_AUDIT.md) for architecture details and QA verification history.

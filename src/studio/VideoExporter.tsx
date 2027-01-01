@@ -23,6 +23,7 @@ interface RenderFrameOptions {
   mode: VisualizerMode;
   sample: number;
   analyser?: AnalyserNode | null;
+  duration?: number;
 }
 
 export function activeLineAt(lines: LyricLine[], timeSeconds: number): LyricLine | null {
@@ -126,7 +127,10 @@ export function drawProjectFrame(options: RenderFrameOptions): void {
       ctx.lineWidth = Math.max(3, fontSize * 0.13);
 
       const maxWidth = width * 0.84;
-      const karaokeState = computeKaraokeState(line, time * 1000, project.karaokePreset ?? "pop");
+      const lineIndex = line ? lyricLines.findIndex((item) => item.id === line.id) : -1;
+      const nextTimedLine = lineIndex >= 0 ? lyricLines.slice(lineIndex + 1).find((item) => item.startMs >= 0) : null;
+      const lineEndMs = nextTimedLine?.startMs ?? (line ? Math.max(line.startMs + 2500, options.duration ? options.duration * 1000 : line.startMs + 3000) : undefined);
+      const karaokeState = computeKaraokeState(line, time * 1000, project.karaokePreset ?? "pop", { lineEndMs });
       const spaceWidth = ctx.measureText(" ").width;
 
       interface CanvasWord {
@@ -451,7 +455,7 @@ export default function VideoExporter({ project, lyricLines, trackUrl, duration,
         const time = Math.min(audio.currentTime, targetDuration);
         const frameIndex = Math.floor(time * project.frameRate);
         if (frameIndex > lastRequestedFrame) {
-          drawProjectFrame({ ctx, width: dimensions.width, height: dimensions.height, time, project, lyricLines, mode: visualizerMode, sample: frameIndex, analyser: exportAnalyser });
+          drawProjectFrame({ ctx, width: dimensions.width, height: dimensions.height, time, project, lyricLines, mode: visualizerMode, sample: frameIndex, analyser: exportAnalyser, duration: targetDuration });
           if (canvasTrack && typeof canvasTrack.requestFrame === "function") canvasTrack.requestFrame();
           lastRequestedFrame = frameIndex;
         }

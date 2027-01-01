@@ -67,6 +67,11 @@ export default function GenerateLyricsModal({
     }
   }, [isOpen]);
 
+  // Require fresh consent whenever the target destination changes
+  useEffect(() => {
+    setConsentGiven(false);
+  }, [activeDestination]);
+
   const cancel = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -76,6 +81,19 @@ export default function GenerateLyricsModal({
     setProgressStep("");
     setError("Transcription cancelled by user.");
   }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (busy) cancel();
+        else onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, busy, cancel, onClose]);
 
   const handleStart = async () => {
     setError("");
