@@ -112,6 +112,46 @@ describe("WhisperTranscriptionProvider", () => {
     vi.unstubAllGlobals();
   });
 
+  it("maps top-level words from OpenAI verbose_json into segments", async () => {
+    const mockVerboseJson = {
+      text: "Hello world this is Wavy",
+      language: "en",
+      duration: 3.5,
+      segments: [
+        { id: 0, text: "Hello world", start: 0.5, end: 1.8 },
+        { id: 1, text: "this is Wavy", start: 2.0, end: 3.5 },
+      ],
+      words: [
+        { word: "Hello", start: 0.5, end: 1.0 },
+        { word: "world", start: 1.1, end: 1.8 },
+        { word: "this", start: 2.0, end: 2.4 },
+        { word: "is", start: 2.5, end: 2.8 },
+        { word: "Wavy", start: 2.9, end: 3.5 },
+      ],
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockResolvedValue(mockVerboseJson),
+      })
+    );
+
+    const provider = new WhisperTranscriptionProvider("http://localhost:8080/v1/audio/transcriptions");
+    const result = await provider.transcribe({
+      audio: new Blob(["audio-bytes"], { type: "audio/wav" }),
+      fileName: "test.wav",
+    });
+
+    expect(result.hasWordTimings).toBe(true);
+    expect(result.segments[0].words?.map((w) => w.word)).toEqual(["Hello", "world"]);
+    expect(result.segments[1].words?.map((w) => w.word)).toEqual(["this", "is", "Wavy"]);
+
+    vi.unstubAllGlobals();
+  });
+
   it("handles 401 authentication errors gracefully", async () => {
     vi.stubGlobal(
       "fetch",

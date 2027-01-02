@@ -103,10 +103,14 @@ export default function StudioTimeline({
     catch { setWarning("Autosave is unavailable in this browser storage context. Export a project JSON backup."); }
   }, [project]);
 
-  // Sync external karaoke preset selection from LyricsWorkspace
+  const prevExternalPresetRef = useRef(karaokePreset);
+
+  // Sync external karaoke preset selection from LyricsWorkspace when it changes after mount
   useEffect(() => {
-    if (!karaokePreset) return;
-    setProject((current) => (current.karaokePreset === karaokePreset ? current : { ...current, karaokePreset }));
+    if (karaokePreset && karaokePreset !== prevExternalPresetRef.current) {
+      prevExternalPresetRef.current = karaokePreset;
+      setProject((current) => (current.karaokePreset === karaokePreset ? current : { ...current, karaokePreset }));
+    }
   }, [karaokePreset]);
 
   // Propagate saved/imported preset upward to keep LyricsWorkspace aligned

@@ -214,7 +214,7 @@ export default function LyricsWorkspace({
     anchor.href = url;
     anchor.download = "wavy-lyrics.lrc";
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setMessage("Exported timestamped lyrics as LRC.");
   };
 
@@ -382,7 +382,7 @@ export default function LyricsWorkspace({
             <input
               type="number"
               min={0}
-              max={Math.max(duration * 1000, 0)}
+              max={duration > 0 ? Math.round(duration * 1000) : undefined}
               step={10}
               value={selectedLine.startMs < 0 ? "" : selectedLine.startMs}
               placeholder="Untimed"
