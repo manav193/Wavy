@@ -173,15 +173,28 @@ export class WhisperTranscriptionProvider implements TranscriptionProvider {
 
     const fullText = (raw.text || "").trim();
     const rawSegments = raw.segments || [];
+    const topLevelWords: TranscriptionWord[] = (raw.words || []).map((w) => ({
+      word: w.word,
+      startMs: Math.round(w.start * 1000),
+      endMs: Math.round(w.end * 1000),
+    }));
 
-    const segments: TranscriptionSegment[] = rawSegments.map((s, idx) => {
+    let segments: TranscriptionSegment[] = rawSegments.map((s, idx) => {
       const segStartMs = Math.round(s.start * 1000);
       const segEndMs = Math.round(s.end * 1000);
-      const words: TranscriptionWord[] = (s.words || []).map((w) => ({
+      let words: TranscriptionWord[] = (s.words || []).map((w) => ({
         word: w.word,
         startMs: Math.round(w.start * 1000),
         endMs: Math.round(w.end * 1000),
       }));
+
+      // OpenAI's verbose_json places word timings in top-level `raw.words` rather than inside each segment.
+      if (words.length === 0 && topLevelWords.length > 0) {
+        words = topLevelWords.filter((w) => {
+          const midMs = (w.startMs + w.endMs) / 2;
+          return midMs >= segStartMs - 50 && midMs <= segEndMs + 50;
+        });
+      }
 
       return {
         id: `seg-${s.id ?? idx}`,
@@ -191,6 +204,16 @@ export class WhisperTranscriptionProvider implements TranscriptionProvider {
         words: words.length > 0 ? words : undefined,
       };
     });
+
+    if (segments.length === 0 && topLevelWords.length > 0) {
+      segments = [{
+        id: "seg-0",
+        text: fullText || topLevelWords.map((w) => w.word).join(" ").trim(),
+        startMs: topLevelWords[0].startMs,
+        endMs: topLevelWords[topLevelWords.length - 1].endMs,
+        words: topLevelWords,
+      }];
+    }
 
     const hasWordTimings = segments.some((s) => s.words && s.words.length > 0);
 

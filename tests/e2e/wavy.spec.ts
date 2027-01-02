@@ -242,6 +242,10 @@ test("karaoke preset stays synchronized between Lyrics workspace and Studio time
   await studioPresetSelect.selectOption("slide");
   await expect(page.locator(".karaoke-word-stage")).toHaveClass(/preset-slide/);
 
+  await page.reload();
+  await expect(page.getByRole("combobox", { name: "Karaoke animation" })).toHaveValue("slide");
+  await expect(page.locator(".karaoke-word-stage")).toHaveClass(/preset-slide/);
+
   await page.getByRole("button", { name: "Generate lyrics" }).click();
   const modal = page.getByRole("dialog");
   await expect(modal).toBeVisible();

@@ -41,7 +41,7 @@ npm ci
 cp .env.example .env
 ```
 
-Set `VITE_NIMO_API_BASE_URL` in `.env` to your NIMO-CORE base URL (for example `http://localhost:8787`). Never store API keys or secrets in `VITE_*` variables. All core playback, visualization, audio extraction, lyrics editing, and video export features work offline without `.env`.
+Set `VITE_NIMO_API_BASE_URL` in `.env` to your NIMO-CORE base URL (for example `http://localhost:8787`). Never store API keys or secrets in `VITE_*` variables. All core playback, visualization, lyrics editing, and video export features work locally without `.env` or a backend (in-browser FFmpeg audio extraction fetches `@ffmpeg/core` WebAssembly assets from jsDelivr on first use while keeping your media files on-device).
 
 ## Run locally
 
@@ -52,7 +52,7 @@ npm run dev
 # Build for production
 npm run build
 
-# Preview the production build locally
+# Preview the production build locally (http://localhost:4173)
 npm run preview
 ```
 

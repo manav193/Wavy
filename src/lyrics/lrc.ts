@@ -22,7 +22,7 @@ function fractionToMs(value = ""): number {
   if (!value) return 0;
   if (value.length === 1) return Number(value) * 100;
   if (value.length === 2) return Number(value) * 10;
-  return Math.round(Number(value) / 10);
+  return Number(value.slice(0, 3));
 }
 
 function makeId(): string {

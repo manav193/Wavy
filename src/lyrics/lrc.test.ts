@@ -16,10 +16,10 @@ describe("parseLrc", () => {
   });
 
   it("supports BOM, metadata, signed offsets, and fractional timestamps", () => {
-    const result = parseLrc("\uFEFF[ti:Demo]\n[ar:Artist]\n[offset:+250]\n[00:01.5]hello\n[00:02.25]world");
+    const result = parseLrc("\uFEFF[ti:Demo]\n[ar:Artist]\n[offset:+250]\n[00:01.5]hello\n[00:02.25]world\n[00:03.500]three\n[00:04.075]digits");
     expect(result.metadata).toEqual({ ti: "Demo", ar: "Artist" });
     expect(result.offsetMs).toBe(250);
-    expect(result.lines.map((line) => line.startMs)).toEqual([1750, 2500]);
+    expect(result.lines.map((line) => line.startMs)).toEqual([1750, 2500, 3750, 4325]);
   });
 
   it("keeps untimed text visible but excludes it from active timing", () => {

@@ -22,11 +22,19 @@ export class MockTranscriptionProvider implements TranscriptionProvider {
 
     // Simulate short network delay with abort support
     await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(resolve, 300);
-      request.signal?.addEventListener("abort", () => {
+      if (request.signal?.aborted) {
+        reject(new DOMException("Transcription aborted by user.", "AbortError"));
+        return;
+      }
+      const onAbort = () => {
         clearTimeout(timeout);
         reject(new DOMException("Transcription aborted by user.", "AbortError"));
-      });
+      };
+      const timeout = setTimeout(() => {
+        request.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, 300);
+      request.signal?.addEventListener("abort", onAbort, { once: true });
     });
 
     request.onProgress?.("Generating word alignments...", 75);
